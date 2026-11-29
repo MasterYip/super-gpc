@@ -77,6 +77,10 @@ class RobotSpec:
   FALLEN_PELVIS_HEIGHT: float  # pelvis below this is fallen
   LYING_TORSO_HEIGHT: float  # torso below this can be lying
   LYING_PELVIS_HEIGHT: float  # reference lying pelvis height
+  # --- passive joint friction ------------------------------------------------------
+  # Frictionloss set on every action joint by ``get_spec`` (and the exported
+  # embodiment); None keeps the MJCF's own values.
+  JOINT_FRICTIONLOSS: float | None = None
 
   # --- derived widths -----------------------------------------------------------
   @property

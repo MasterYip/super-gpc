@@ -237,7 +237,10 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   An MJCF without an ``<actuator>`` block (MJLab's Unitree G1) gets one
   position actuator per action joint, in action order, named
   ``<joint>_actuator`` like the canonical ones; the gains and limits are then
-  set exactly as for canonical actuators.
+  set exactly as for canonical actuators. An ``<actuator>`` block of other
+  actuator types (the RP1 MJCF's torque ``<motor>``s, which ``get_spec``
+  strips for training) is replaced by the same generated block. A robot with
+  ``JOINT_FRICTIONLOSS`` gets that frictionloss on every action joint.
   """
   import xml.etree.ElementTree as ET
 
@@ -264,6 +267,8 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
     name = joint.get("name")
     if name in ROBOT.ACTUATION:
       joint.set("armature", repr(ROBOT.ACTUATION[name].armature))
+      if ROBOT.JOINT_FRICTIONLOSS is not None:
+        joint.set("frictionloss", repr(ROBOT.JOINT_FRICTIONLOSS))
   foot = re.compile(ROBOT.FOOT_GEOMS)
   for geom in root.iter("geom"):
     name = geom.get("name") or ""
@@ -277,6 +282,9 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
     elif re.match(r".*_collision", name):  # MJLab CollisionCfg prefix-match semantics
       geom.set("condim", "1")
   actuators = root.find("actuator")
+  if actuators is not None and any(act.tag != "position" for act in actuators):
+    root.remove(actuators)  # e.g. torque motors: training uses position actuators
+    actuators = None
   if actuators is None:
     actuators = ET.SubElement(root, "actuator")
     for n in ROBOT.ACTION_JOINT_NAMES:
@@ -303,7 +311,9 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   meshdir = (root.find("compiler").get("meshdir") or "").strip("/")
   (directory / meshdir).mkdir(parents=True, exist_ok=True)
   for mesh in root.iter("mesh"):
-    shutil.copy2(source.parent / meshdir / mesh.get("file"), directory / meshdir / mesh.get("file"))
+    target = directory / meshdir / mesh.get("file")
+    target.parent.mkdir(parents=True, exist_ok=True)  # mesh files may sit in a subdirectory
+    shutil.copy2(source.parent / meshdir / mesh.get("file"), target)
   tree.write(directory / "robot.xml", encoding="utf-8", xml_declaration=True)
 
   got = mujoco.MjModel.from_xml_path(str(directory / "robot.xml"))
