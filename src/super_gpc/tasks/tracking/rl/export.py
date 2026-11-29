@@ -29,7 +29,7 @@ import torch
 import torch.multiprocessing as mp
 from torch import nn
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl.networks import Tracker
 from super_gpc.tasks.tracking.mdp import jitter as J
 from super_gpc.tasks.tracking.mdp import kinematics as K
@@ -39,7 +39,7 @@ from super_gpc.tasks.tracking.tracking_env_cfg import DECIMATION, PHYSICS_DT
 
 CONTRACT_KEY = "com.dollhouserobotics.miniverse.simulation_contract"
 PAST_DIM = (O.HISTORY - 1) * O.OBS_DIM
-FREE_JOINT = "floating_base_joint"
+FREE_JOINT = ROBOT.FREE_JOINT
 CTX = mp.get_context("spawn")  # background export processes
 
 
@@ -57,9 +57,10 @@ def export_worker_init(threads: int) -> None:
 
 def interface() -> tuple[tuple, tuple]:
   """ONNX inputs and outputs. The robot state, reference and position targets
-  stay 27-joint; ``prev_action``, ``action`` and the history have the policy width."""
+  stay NJ-joint (27, state 67, for the Dollhouse G1); ``prev_action``, ``action`` and
+  the history have the policy width."""
   inputs = (
-    ("robot_state", "float32", [1, 67]),
+    ("robot_state", "float32", [1, K.STATE_DIM]),
     ("past_obs", "float32", [1, (O.HISTORY - 1) * O.OBS_DIM]),
     ("prev_action", "float32", [1, O.ACTION_DIM]),
     ("reset", "float32", [1, 1]),
@@ -67,11 +68,11 @@ def interface() -> tuple[tuple, tuple]:
     ("frame", "int64", [1]),
   )
   outputs = (
-    ("position_targets", 27),
+    ("position_targets", K.NJ),
     ("action", O.ACTION_DIM),
     ("history", O.HISTORY_DIM),
     ("fsq_codes", 16),
-    ("reference", 67),
+    ("reference", K.STATE_DIM),
   )
   return inputs, outputs
 
@@ -87,7 +88,7 @@ def sha256(path: Path) -> str:
 def reference_bank(
   lib: MotionLibrary, reference_offsets: Sequence[int] = O.DEFAULT_REFERENCE_OFFSETS
 ) -> tuple[torch.Tensor, torch.Tensor]:
-  """(M, max_len + max_offset + 1, 67) states, padded past each clip end exactly as
+  """(M, max_len + max_offset + 1, STATE_DIM) states, padded past each clip end exactly as
   training encoder lookups pad (final pose, zero velocity)."""
   reference_offsets = O.validate_reference_offsets(reference_offsets)
   width = int(lib.lengths.max()) + max(reference_offsets) + 1
@@ -113,9 +114,9 @@ class InferenceGraph(nn.Module):
     bank, lengths = reference_bank(lib, self.reference_offsets)
     self.register_buffer("bank", bank)
     self.register_buffer("lengths", lengths)
-    names = G1.ACTION_JOINT_NAMES
-    self.register_buffer("default_q", torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in names]))
-    self.register_buffer("scale", torch.tensor([G1.ACTION_SCALE[n] for n in names]))
+    names = ROBOT.ACTION_JOINT_NAMES
+    self.register_buffer("default_q", torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in names]))
+    self.register_buffer("scale", torch.tensor([ROBOT.ACTION_SCALE[n] for n in names]))
     # Separate the current alignment anchor from the configured samples;
     # offset zero intentionally appears twice for the SuperMimic cadence.
     self.register_buffer("offsets", torch.tensor((0, *self.reference_offsets)))
@@ -129,7 +130,7 @@ class InferenceGraph(nn.Module):
     past = keep * past_obs + reset * obs.repeat(1, O.HISTORY - 1)
     history = torch.cat((past, obs), -1)
     f = torch.minimum(frame, self.lengths[motion] - 1)
-    rows = self.bank[motion[0]][f[0] + self.offsets]  # (11, 67)
+    rows = self.bank[motion[0]][f[0] + self.offsets]  # (11, STATE_DIM)
     ref_now, ref_future = rows[None, 0], rows[None, 1:]
     features = O.encoder_features(self.kin_torso, robot_state, ref_now, ref_future)
     latent, codes, _ = self.tracker.encode(features)
@@ -148,7 +149,7 @@ def export_onnx(
   graph = graph.cpu().eval()
   inputs, outputs = interface()
   example = (
-    torch.zeros(1, 67),
+    torch.zeros(1, K.STATE_DIM),
     torch.zeros(1, (O.HISTORY - 1) * O.OBS_DIM),
     torch.zeros(1, O.ACTION_DIM),
     torch.ones(1, 1),
@@ -198,7 +199,7 @@ def export_onnx(
     stateEstimation=dict(mode="simulator-ground-truth"),
     provenance=provenance,
   )
-  default = [G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES]
+  default = [ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES]
   contract["outputs"][0].update(
     role="actuatorTargets",
     controlMode="position",
@@ -239,8 +240,8 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   import numpy as np
   from mjlab.entity import Entity
 
-  source = G1.mjcf_path()
-  G1.verify_asset()
+  source = ROBOT.mjcf_path()
+  ROBOT.verify_asset()
   tree = ET.parse(source)
   root = tree.getroot()
   option = root.find("option")
@@ -256,17 +257,17 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   )
   for joint in root.iter("joint"):
     name = joint.get("name")
-    if name in G1.ACTUATION:
-      joint.set("armature", repr(G1.ACTUATION[name].armature))
-  foot = re.compile(G1.FOOT_GEOMS)
+    if name in ROBOT.ACTUATION:
+      joint.set("armature", repr(ROBOT.ACTUATION[name].armature))
+  foot = re.compile(ROBOT.FOOT_GEOMS)
   for geom in root.iter("geom"):
     name = geom.get("name") or ""
     if foot.match(name):
       geom.attrib.update(
-        friction=repr(G1.NOMINAL_FOOT_FRICTION),
+        friction=repr(ROBOT.NOMINAL_FOOT_FRICTION),
         priority="1",
         condim="3",
-        solref=f"{G1.FOOT_SOLREF_TIMECONST} {G1.FOOT_SOLREF_DAMPRATIO}",
+        solref=f"{ROBOT.FOOT_SOLREF_TIMECONST} {ROBOT.FOOT_SOLREF_DAMPRATIO}",
       )
     elif re.match(r".*_collision", name):  # MJLab CollisionCfg prefix-match semantics
       geom.set("condim", "1")
@@ -274,7 +275,7 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   assert actuators is not None
   names = []
   for act in actuators:
-    a = G1.ACTUATION[act.get("joint")]
+    a = ROBOT.ACTUATION[act.get("joint")]
     act.attrib.update(
       kp=repr(a.kp),
       kv=repr(a.kd),
@@ -298,7 +299,7 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   tree.write(directory / "robot.xml", encoding="utf-8", xml_declaration=True)
 
   got = mujoco.MjModel.from_xml_path(str(directory / "robot.xml"))
-  ref = Entity(G1.get_dollhouse_g1_robot_cfg()).spec.compile()
+  ref = Entity(ROBOT.entity_cfg()).spec.compile()
   assert [got.geom(i).name for i in range(got.ngeom)] == [
     ref.geom(i).name for i in range(ref.ngeom)
   ]
@@ -337,7 +338,7 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   ):
     assert np.allclose(getattr(got, field), getattr(ref, field), atol=1e-9), field
   joints = [got.joint(int(got.actuator_trnid[i, 0])).name for i in range(got.nu)]
-  assert joints == list(G1.ACTION_JOINT_NAMES), joints
+  assert joints == list(ROBOT.ACTION_JOINT_NAMES), joints
   assert got.opt.timestep == PHYSICS_DT and got.opt.iterations == 10
   return names
 
@@ -387,10 +388,10 @@ def reset_states(lib: MotionLibrary) -> list[dict]:
         root_linear_velocity=s[7:10].tolist(),
         root_angular_velocity=s[10:13].tolist(),  # pelvis body frame
         joint_positions={
-          n: [float(v)] for n, v in zip(G1.ACTION_JOINT_NAMES, s[13:40], strict=True)
+          n: [float(v)] for n, v in zip(ROBOT.ACTION_JOINT_NAMES, s[K.Q], strict=True)
         },
         joint_velocities={
-          n: [float(v)] for n, v in zip(G1.ACTION_JOINT_NAMES, s[40:67], strict=True)
+          n: [float(v)] for n, v in zip(ROBOT.ACTION_JOINT_NAMES, s[K.QD], strict=True)
         },
       )
     )
@@ -419,15 +420,18 @@ def build_bundle(
     actuators = write_embodiment(out / "embodiment")
   else:
     shutil.copytree(embodiment_from, out / "embodiment")
-    actuators = [f"{n}_actuator" for n in G1.ACTION_JOINT_NAMES]
+    actuators = [f"{n}_actuator" for n in ROBOT.ACTION_JOINT_NAMES]
   model_path = out / "models" / "tracker.onnx"
   onnx_sha = export_onnx(graph, model_path, bundle_id, provenance, actuators)
   labels = [c["name"] for c in lib.clips]
   constants = dict(
     MOTION_LABELS=labels,
     RESET_STATES=reset_states(lib),
-    JOINT_NAMES=list(G1.ACTION_JOINT_NAMES),
+    JOINT_NAMES=list(ROBOT.ACTION_JOINT_NAMES),
     FREE_JOINT=FREE_JOINT,
+    NJ=K.NJ,
+    STATE_DIM=K.STATE_DIM,
+    ROOT_BODY=ROBOT.PELVIS_BODY,
     LENGTHS=[int(n) for n in lib.lengths.cpu()],
     OBS_DIM=O.OBS_DIM,
     ACTION_DIM=O.ACTION_DIM,
@@ -603,10 +607,10 @@ def closed_loop_check(
   view = _Slices(model)
   tracker = copy.deepcopy(tracker).cpu().eval()
   kin, kin_torso = copy.deepcopy(kin).cpu(), copy.deepcopy(kin_torso).cpu()
-  soft = model.jnt_range[[model.joint(n).id for n in G1.ACTION_JOINT_NAMES]]
+  soft = model.jnt_range[[model.joint(n).id for n in ROBOT.ACTION_JOINT_NAMES]]
   mid, half = soft.mean(1), 0.45 * (soft[:, 1] - soft[:, 0])
   soft_lo, soft_hi = torch.tensor(mid - half).float(), torch.tensor(mid + half).float()
-  default_q = torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES])
+  default_q = torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES])
   results = []
   for motion in range(lib.num_clips):
     policy = scope["Policy"]()
@@ -618,7 +622,7 @@ def closed_loop_check(
     data.qpos[3:7] = (w, x, y, z)
     data.qvel[0:3] = init["root_linear_velocity"]
     data.qvel[3:6] = init["root_angular_velocity"]
-    for n in G1.ACTION_JOINT_NAMES:
+    for n in ROBOT.ACTION_JOINT_NAMES:
       data.qpos[view.joint_slice(n)] = init["joint_positions"][n]
       data.qvel[view.joint_slice(n, True)] = init["joint_velocities"][n]
     mujoco.mj_forward(model, data)
@@ -631,7 +635,7 @@ def closed_loop_check(
       result = policy.step(_Step(data, view, {"motion": [float(motion)]}, i))
       # training-code path on the same state and clean history
       s = policy_state = torch.from_numpy(policy.robot_state(_Step(data, view, {}, i).sim_data))
-      obs = O.actor_observation(s, prev_action, torch.zeros(1, 27), default_q)
+      obs = O.actor_observation(s, prev_action, torch.zeros(1, K.NJ), default_q)
       hist = (
         obs.repeat(1, O.HISTORY) if hist is None else torch.cat((hist[:, O.OBS_DIM :], obs), -1)
       )
@@ -651,14 +655,14 @@ def closed_loop_check(
       s1 = torch.from_numpy(policy.robot_state(_Step(data, view, {}, i).sim_data))
       ref1 = lib.state(clip_t, f + 1).float().cpu()
       terms = R.tracking_reward(
-        kin(s1), kin(ref1), prev_action, prev_action, s1[:, 13:40], soft_lo, soft_hi
+        kin(s1), kin(ref1), prev_action, prev_action, s1[:, K.Q], soft_lo, soft_hi
       )
       fail, dz, dg = R.physical_failure(s1, ref1)
       errs.append(
         [
           float(terms["err_body_pos_m"]),
           float(terms["err_anchor_pos_m"]),
-          float((s1[0, 13:40] - ref1[0, 13:40]).pow(2).mean().sqrt()),
+          float((s1[0, K.Q] - ref1[0, K.Q]).pow(2).mean().sqrt()),
           float(terms["total"] - terms["action_rate"]),
         ]
       )

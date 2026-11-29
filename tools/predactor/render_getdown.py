@@ -19,7 +19,7 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.get_down.rl import get_down_export as X
 from super_gpc.tasks.get_down.rl.get_down import load_bank, push_conditions
 from super_gpc.tasks.tracking.rl import export as E
@@ -33,7 +33,7 @@ def rollout(bundle: Path, start: int, push: int, seconds: float, w: int, h: int,
   model = spec.compile()
   floor = model.geom("floor").id
   data = mujoco.MjData(model)
-  torso = model.body("torso_link").id
+  torso = model.body(ROBOT.TORSO_BODY).id
   sess = S2._session(bundle / "models" / "policy.onnx")
 
   class Model:
@@ -58,7 +58,7 @@ def rollout(bundle: Path, start: int, push: int, seconds: float, w: int, h: int,
   data.qpos[3:7] = (wq, x, y, z)
   data.qvel[0:3] = init["root_linear_velocity"]
   data.qvel[3:6] = init["root_angular_velocity"]
-  for n in G1.ACTION_JOINT_NAMES:
+  for n in ROBOT.ACTION_JOINT_NAMES:
     data.qpos[view.joint_slice(n)] = init["joint_positions"][n]
     data.qvel[view.joint_slice(n, True)] = init["joint_velocities"][n]
   mujoco.mj_forward(model, data)
@@ -130,8 +130,8 @@ def main():
       v = v.double().tolist(); q = v[3:7]
       return dict(root_position=v[0:3], root_rotation=[q[1], q[2], q[3], q[0]], root_linear_velocity=v[7:10],
                   root_angular_velocity=v[10:13],
-                  joint_positions={n: [float(x)] for n, x in zip(G1.ACTION_JOINT_NAMES, v[13:40], strict=True)},
-                  joint_velocities={n: [float(x)] for n, x in zip(G1.ACTION_JOINT_NAMES, v[40:67], strict=True)})
+                  joint_positions={n: [float(x)] for n, x in zip(ROBOT.ACTION_JOINT_NAMES, v[ROBOT.Q], strict=True)},
+                  joint_velocities={n: [float(x)] for n, x in zip(ROBOT.ACTION_JOINT_NAMES, v[ROBOT.QD], strict=True)})
     outcomes = []
     for k in range(len(st)):
       lab = f"iter {it} | eval env {k} (start {k % per}, push {conds[int(cond[k])][0]})"

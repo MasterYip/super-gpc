@@ -27,7 +27,7 @@ import mujoco
 import numpy as np
 import torch
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp.motion_library import (
   POLICY_HZ,
   SOURCE_HZ,
@@ -127,9 +127,12 @@ def main() -> None:
   args = parser.parse_args()
   union = len(args.datasets) > 1
 
-  model = mujoco.MjModel.from_xml_path(str(G1.mjcf_path()))
+  model = mujoco.MjModel.from_xml_path(str(ROBOT.mjcf_path()))
   tree = [model.joint(i).name for i in range(1, model.njnt)]
-  tree_to_action = np.array([tree.index(n) for n in G1.ACTION_JOINT_NAMES])
+  tree_to_action = np.array([tree.index(n) for n in ROBOT.ACTION_JOINT_NAMES])
+  # Source layout: one ``dps`` entry per hinge, one ``gts`` row per body except
+  # the world (27 and 32 for the Dollhouse G1).
+  dps_shape, gts_shape = (len(tree),), (model.nbody - 1, 3)
 
   args.output.mkdir(parents=True, exist_ok=True)
   qpos_all, qvel_all, clips, sources = [], [], [], []
@@ -146,7 +149,7 @@ def main() -> None:
       dt = data["motion_dt"].numpy()
       if not np.allclose(dt, 1 / SOURCE_HZ):
         raise ValueError(f"{key}/{file}: unexpected source rate")
-      if tuple(data["dps"].shape[1:]) != (27,) or tuple(data["gts"].shape[1:]) != (32, 3):
+      if tuple(data["dps"].shape[1:]) != dps_shape or tuple(data["gts"].shape[1:]) != gts_shape:
         raise ValueError(f"{key}/{file}: unexpected source layout")
       names = data["motion_files"]
       for r in shard_records:
@@ -199,9 +202,11 @@ def main() -> None:
     datasets=sources,
     sourceRate=SOURCE_HZ,
     policyRate=POLICY_HZ,
-    jointOrder=list(G1.ACTION_JOINT_NAMES),
+    jointOrder=list(ROBOT.ACTION_JOINT_NAMES),
     sourceJointOrder=tree,
-    stateLayout="qpos: pelvis pos3, wxyz4, joints27; qvel: lin3 world, ang3 body, joints27",
+    stateLayout=(
+      f"qpos: pelvis pos3, wxyz4, joints{ROBOT.NJ}; qvel: lin3 world, ang3 body, joints{ROBOT.NJ}"
+    ),
     splitRule=f"sha256(pairId or filename without _M)[:8] mod 100 < {VAL_PERCENT} -> val",
     clips={k: counts[k] for k in counts},
     hours={k: seconds[k] / 3600 for k in seconds},

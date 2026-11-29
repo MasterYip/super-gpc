@@ -27,9 +27,10 @@ import onnx
 import torch
 from torch import nn
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl import prior as P
 from super_gpc.rl.networks import FSQ_HALF_LEVELS, Tracker
+from super_gpc.tasks.tracking.mdp import kinematics as K
 from super_gpc.tasks.tracking.mdp import observations as O
 from super_gpc.tasks.tracking.mdp.motion_library import POLICY_HZ, MotionLibrary
 from super_gpc.tasks.tracking.rl import export as E
@@ -39,17 +40,17 @@ PAST_DIM = (O.HISTORY - 1) * O.OBS_DIM
 
 
 def interface() -> tuple[tuple, tuple]:
-  """ONNX inputs and outputs: the robot state and position targets stay 27-joint;
+  """ONNX inputs and outputs: the robot state and position targets stay NJ-joint;
   ``prev_action``, ``action`` and the history have the policy width."""
   inputs = (
-    ("robot_state", "float32", [1, 67]),
+    ("robot_state", "float32", [1, K.STATE_DIM]),
     ("past_obs", "float32", [1, (O.HISTORY - 1) * O.OBS_DIM]),
     ("prev_action", "float32", [1, O.ACTION_DIM]),
     ("reset", "float32", [1, 1]),
     ("uniform", "float32", [1, P.NUM_TOKENS]),
   )
   outputs = (
-    ("position_targets", 27),
+    ("position_targets", K.NJ),
     ("action", O.ACTION_DIM),
     ("history", O.HISTORY_DIM),
     ("fsq_codes", 16),
@@ -80,7 +81,7 @@ def _session(onnx_path: Path):
 
 
 def _default_q() -> torch.Tensor:
-  return torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES])
+  return torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES])
 
 
 class PriorPolicyGraph(nn.Module):
@@ -91,9 +92,9 @@ class PriorPolicyGraph(nn.Module):
     self.prior = copy.deepcopy(prior).cpu().eval()
     self.tracker = copy.deepcopy(tracker).cpu().eval()
     self.top_p, self.temperature, self.action_clip = top_p, temperature, action_clip
-    names = G1.ACTION_JOINT_NAMES
-    self.register_buffer("default_q", torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in names]))
-    self.register_buffer("scale", torch.tensor([G1.ACTION_SCALE[n] for n in names]))
+    names = ROBOT.ACTION_JOINT_NAMES
+    self.register_buffer("default_q", torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in names]))
+    self.register_buffer("scale", torch.tensor([ROBOT.ACTION_SCALE[n] for n in names]))
 
   def forward(self, robot_state, past_obs, prev_action, reset, uniform):
     keep = 1.0 - reset
@@ -190,7 +191,7 @@ def export_model(
     controlMode="position",
     clip=[-1000000.0, 1000000.0],
     actuators=actuator_names,
-    failsafe=[G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES],
+    failsafe=[ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES],
   )
   contract["contractHash"] = hashlib.sha256(
     E.canonical({k: v for k, v in contract.items() if k != "contractHash"})
@@ -224,15 +225,18 @@ def build_bundle(
     actuators = E.write_embodiment(out / "embodiment")
   else:
     shutil.copytree(embodiment_from, out / "embodiment")
-    actuators = [f"{n}_actuator" for n in G1.ACTION_JOINT_NAMES]
+    actuators = [f"{n}_actuator" for n in ROBOT.ACTION_JOINT_NAMES]
   model_path = out / "models" / "prior.onnx"
   onnx_sha = export_model(graph, model_path, bundle_id, provenance, actuators)
   labels = [c["name"] for c in starts.clips]
   constants = dict(
     START_LABELS=labels,
     RESET_STATES=E.reset_states(starts),
-    JOINT_NAMES=list(G1.ACTION_JOINT_NAMES),
+    JOINT_NAMES=list(ROBOT.ACTION_JOINT_NAMES),
     FREE_JOINT=E.FREE_JOINT,
+    NJ=K.NJ,
+    STATE_DIM=K.STATE_DIM,
+    ROOT_BODY=ROBOT.PELVIS_BODY,
     OBS_DIM=O.OBS_DIM,
     ACTION_DIM=O.ACTION_DIM,
     HISTORY=O.HISTORY,
@@ -415,7 +419,7 @@ def closed_loop_check(
       data.qpos[3:7] = (w, x, y, z)
       data.qvel[0:3] = init["root_linear_velocity"]
       data.qvel[3:6] = init["root_angular_velocity"]
-      for n in G1.ACTION_JOINT_NAMES:
+      for n in ROBOT.ACTION_JOINT_NAMES:
         data.qpos[view.joint_slice(n)] = init["joint_positions"][n]
         data.qvel[view.joint_slice(n, True)] = init["joint_velocities"][n]
       mujoco.mj_forward(model, data)
@@ -425,7 +429,7 @@ def closed_loop_check(
       for i in range(round(seconds * POLICY_HZ)):
         result = policy.step(E._Step(data, view, commands, i))
         s = torch.from_numpy(policy.robot_state(E._Step(data, view, {}, i).sim_data))
-        obs = O.actor_observation(s, prev, torch.zeros(1, 27), default_q)
+        obs = O.actor_observation(s, prev, torch.zeros(1, K.NJ), default_q)
         hist = (
           obs.repeat(1, O.HISTORY) if hist is None else torch.cat((hist[:, O.OBS_DIM :], obs), -1)
         )

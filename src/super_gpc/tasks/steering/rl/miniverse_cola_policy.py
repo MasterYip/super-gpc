@@ -1,6 +1,7 @@
 # ruff: noqa: F821
 # Miniverse controller template for the joystick CoLA policy. The exporter
-# prepends constants (INITIAL_STATE, JOINT_NAMES, FREE_JOINT, OBS_DIM, ACTION_DIM, HISTORY,
+# prepends constants (INITIAL_STATE, JOINT_NAMES, FREE_JOINT, NJ, STATE_DIM, ROOT_BODY,
+# WAIST_YAW_JOINT, HEAD_PAN_JOINT, COMMAND_DIM, OBS_DIM, ACTION_DIM, HISTORY,
 # NUM_TOKENS, SPEED_MAX, GAZE); Miniverse supplies np, ControllerInitialState
 # and StepResult. Not imported by the package.
 #
@@ -26,8 +27,8 @@ def _command(commands, key, default):
   return commands[key] if key in commands else default
 
 
-WAIST_YAW = JOINT_NAMES.index("waist_yaw_joint")
-HEAD_PAN = JOINT_NAMES.index("head_pan_joint")
+WAIST_YAW = JOINT_NAMES.index(WAIST_YAW_JOINT)
+HEAD_PAN = JOINT_NAMES.index(HEAD_PAN_JOINT)
 
 
 class Policy:
@@ -46,7 +47,7 @@ class Policy:
     self.facing = 0.0
     self.last_uniform = np.zeros((1, NUM_TOKENS), dtype=np.float32)
     self.last_tokens = np.zeros((1, NUM_TOKENS), dtype=np.float32)
-    self.last_command = np.zeros((1, 7), dtype=np.float32)
+    self.last_command = np.zeros((1, COMMAND_DIM), dtype=np.float32)
     self.gaze_rng = np.random.default_rng(1)
     self.gaze = (0.0, 0.0)  # look target: yaw offset from facing, pitch (up)
     self.slewed = (0.0, 0.0)  # gaze command moving toward the look target
@@ -54,7 +55,7 @@ class Policy:
     self.last_gaze_world = (0.0, 0.0)
 
   def initial_state(self):
-    return ControllerInitialState(root_body_id="pelvis", **INITIAL_STATE)
+    return ControllerInitialState(root_body_id=ROOT_BODY, **INITIAL_STATE)
 
   def reset_state(self, commands):
     return self.initial_state()
@@ -73,7 +74,7 @@ class Policy:
     state = np.concatenate((root, twist, np.asarray(q), np.asarray(qd)))
     if not np.isfinite(state).all():
       raise ValueError("nonfinite generalized state")
-    return state.astype(np.float32).reshape(1, 67)
+    return state.astype(np.float32).reshape(1, STATE_DIM)
 
   def command(self, commands, state, reset):
     w, x, y, z = (float(v) for v in state[0, 3:7])
@@ -161,7 +162,7 @@ class Policy:
         "command": command,
       }
     )
-    target = np.asarray(outputs["position_targets"], dtype=np.float32).reshape(27)
+    target = np.asarray(outputs["position_targets"], dtype=np.float32).reshape(NJ)
     action = np.asarray(outputs["action"], dtype=np.float32).reshape(1, ACTION_DIM)
     history = np.asarray(outputs["history"], dtype=np.float32).reshape(1, HISTORY * OBS_DIM)
     if not (np.isfinite(target).all() and np.isfinite(action).all()):

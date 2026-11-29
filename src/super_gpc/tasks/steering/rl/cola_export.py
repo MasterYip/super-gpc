@@ -25,11 +25,12 @@ import numpy as np
 import torch
 from torch import nn
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl import prior as P
 from super_gpc.rl.cola import ColaPolicy
 from super_gpc.tasks.steering import mdp as M
 from super_gpc.tasks.steering.rl.cola_cfg import ColaCfg
+from super_gpc.tasks.tracking.mdp import kinematics as K
 from super_gpc.tasks.tracking.mdp import observations as O
 from super_gpc.tasks.tracking.rl import export as E
 from super_gpc.tasks.tracking.rl import stage2_export as X
@@ -48,11 +49,15 @@ INPUTS, OUTPUTS = interface()
 class ColaPolicyGraph(nn.Module):
   def __init__(self, policy: ColaPolicy, cfg: ColaCfg):
     super().__init__()
+    if not ROBOT.HAS_HEAD:
+      raise NotImplementedError(f"{ROBOT.ROBOT_ID} has no head: the graph replaces the neck")
+    # The analytic neck replaces the trailing target channels.
+    assert M.NECK.stop == K.NJ, "neck joints must be last in action order"
     self.policy = copy.deepcopy(policy).cpu().eval()
     self.neck_max = (cfg.neck_pan_max, cfg.neck_tilt_max)
-    names = G1.ACTION_JOINT_NAMES
-    self.register_buffer("default_q", torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in names]))
-    self.register_buffer("scale", torch.tensor([G1.ACTION_SCALE[n] for n in names]))
+    names = ROBOT.ACTION_JOINT_NAMES
+    self.register_buffer("default_q", torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in names]))
+    self.register_buffer("scale", torch.tensor([ROBOT.ACTION_SCALE[n] for n in names]))
 
   def forward(self, robot_state, past_obs, prev_action, reset, uniform, command):
     keep = 1.0 - reset
@@ -74,12 +79,12 @@ class ColaPolicyGraph(nn.Module):
 def initial_state() -> dict:
   """Default standing pose at the training reset height, zero yaw."""
   return dict(
-    root_position=list(G1.INIT_STATE.pos),
+    root_position=list(ROBOT.INIT_POS),
     root_rotation=[0.0, 0.0, 0.0, 1.0],  # XYZW
     root_linear_velocity=[0.0, 0.0, 0.0],
     root_angular_velocity=[0.0, 0.0, 0.0],
-    joint_positions={n: [G1.DEFAULT_JOINT_POS[n]] for n in G1.ACTION_JOINT_NAMES},
-    joint_velocities={n: [0.0] for n in G1.ACTION_JOINT_NAMES},
+    joint_positions={n: [ROBOT.DEFAULT_JOINT_POS[n]] for n in ROBOT.ACTION_JOINT_NAMES},
+    joint_velocities={n: [0.0] for n in ROBOT.ACTION_JOINT_NAMES},
   )
 
 
@@ -99,14 +104,20 @@ def build_bundle(
     actuators = E.write_embodiment(out / "embodiment")
   else:
     shutil.copytree(embodiment_from, out / "embodiment")
-    actuators = [f"{n}_actuator" for n in G1.ACTION_JOINT_NAMES]
+    actuators = [f"{n}_actuator" for n in ROBOT.ACTION_JOINT_NAMES]
   model_path = out / "models" / "policy.onnx"
   inputs, outputs = interface()
   onnx_sha = X.export_model(graph, model_path, bundle_id, provenance, actuators, inputs, outputs)
   constants = dict(
     INITIAL_STATE=initial_state(),
-    JOINT_NAMES=list(G1.ACTION_JOINT_NAMES),
+    JOINT_NAMES=list(ROBOT.ACTION_JOINT_NAMES),
     FREE_JOINT=E.FREE_JOINT,
+    NJ=K.NJ,
+    STATE_DIM=K.STATE_DIM,
+    ROOT_BODY=ROBOT.PELVIS_BODY,
+    WAIST_YAW_JOINT=ROBOT.WAIST_JOINTS[0],
+    HEAD_PAN_JOINT=ROBOT.HEAD_JOINTS[0],
+    COMMAND_DIM=ColaCfg().command_dim,
     OBS_DIM=O.OBS_DIM,
     ACTION_DIM=O.ACTION_DIM,
     HISTORY=O.HISTORY,
@@ -221,12 +232,12 @@ def build_bundle(
 
 def parity_samples(seed: int, count: int = 32) -> list[tuple]:
   gen = torch.Generator().manual_seed(seed)
-  base = torch.zeros(1, 67)
-  base[0, 2], base[0, 3] = 0.76, 1.0
-  base[0, 13:40] = torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES])
+  base = torch.zeros(1, K.STATE_DIM)
+  base[0, 2], base[0, 3] = ROBOT.INIT_POS[2], 1.0
+  base[0, K.Q] = torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES])
   out = []
   for i in range(count):
-    s = base + 0.05 * torch.randn(1, 67, generator=gen)
+    s = base + 0.05 * torch.randn(1, K.STATE_DIM, generator=gen)
     angle = torch.rand(1, generator=gen) * 6.2832
     v = 1.5 * torch.rand(1, 2, generator=gen) * float(i % 4 != 0)
     gaze = angle + torch.rand(1, generator=gen) - 0.5
@@ -347,7 +358,7 @@ def closed_loop_check(
   view = E._Slices(model)
   policy = copy.deepcopy(policy).cpu().eval()
   default_q = X._default_q()
-  scale = torch.tensor([G1.ACTION_SCALE[n] for n in G1.ACTION_JOINT_NAMES])
+  scale = torch.tensor([ROBOT.ACTION_SCALE[n] for n in ROBOT.ACTION_JOINT_NAMES])
   ctrl = scope["Policy"]()
   ctrl.initialize(type("Ctx", (), dict(models={"policy": Model()}))())
   init = ctrl.initial_state()
@@ -355,7 +366,7 @@ def closed_loop_check(
   data.qpos[0:3] = init["root_position"]
   x, y, z, w = init["root_rotation"]
   data.qpos[3:7] = (w, x, y, z)
-  for n in G1.ACTION_JOINT_NAMES:
+  for n in ROBOT.ACTION_JOINT_NAMES:
     data.qpos[view.joint_slice(n)] = init["joint_positions"][n]
   mujoco.mj_forward(model, data)
   hist, prev = None, torch.zeros(1, O.ACTION_DIM)
@@ -368,7 +379,7 @@ def closed_loop_check(
       result = ctrl.step(E._Step(data, view, commands, i))
       s = torch.from_numpy(ctrl.robot_state(E._Step(data, view, {}, i).sim_data))
       s = M.mask_neck(s, prev, default_q, scale)
-      obs = O.actor_observation(s, prev, torch.zeros(1, 27), default_q)
+      obs = O.actor_observation(s, prev, torch.zeros(1, K.NJ), default_q)
       hist = (
         obs.repeat(1, O.HISTORY) if hist is None else torch.cat((hist[:, O.OBS_DIM :], obs), -1)
       )

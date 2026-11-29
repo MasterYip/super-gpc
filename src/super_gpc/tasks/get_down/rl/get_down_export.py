@@ -27,10 +27,11 @@ import numpy as np
 import torch
 from torch import nn
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl import prior as P
 from super_gpc.rl.cola import ColaPolicy
 from super_gpc.tasks.get_down import mdp as M
+from super_gpc.tasks.tracking.mdp import kinematics as K
 from super_gpc.tasks.tracking.mdp import observations as O
 from super_gpc.tasks.tracking.rl import export as E
 from super_gpc.tasks.tracking.rl import stage2_export as X
@@ -64,9 +65,9 @@ class GetDownPolicyGraph(nn.Module):
     super().__init__()
     self.policy = copy.deepcopy(policy).cpu().eval()
     self.kin = M.build_kinematics("cpu")
-    names = G1.ACTION_JOINT_NAMES
-    self.register_buffer("default_q", torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in names]))
-    self.register_buffer("scale", torch.tensor([G1.ACTION_SCALE[n] for n in names]))
+    names = ROBOT.ACTION_JOINT_NAMES
+    self.register_buffer("default_q", torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in names]))
+    self.register_buffer("scale", torch.tensor([ROBOT.ACTION_SCALE[n] for n in names]))
 
   def forward(self, robot_state, past_obs, prev_action, reset, uniform, past_task):
     keep = 1.0 - reset
@@ -105,10 +106,10 @@ def named_starts(bank: dict) -> tuple[list[str], list[dict]]:
         root_linear_velocity=s[7:10],
         root_angular_velocity=s[10:13],  # pelvis body frame
         joint_positions={
-          n: [float(v)] for n, v in zip(G1.ACTION_JOINT_NAMES, s[13:40], strict=True)
+          n: [float(v)] for n, v in zip(ROBOT.ACTION_JOINT_NAMES, s[K.Q], strict=True)
         },
         joint_velocities={
-          n: [float(v)] for n, v in zip(G1.ACTION_JOINT_NAMES, s[40:67], strict=True)
+          n: [float(v)] for n, v in zip(ROBOT.ACTION_JOINT_NAMES, s[K.QD], strict=True)
         },
       )
     )
@@ -131,7 +132,7 @@ def build_bundle(
     actuators = E.write_embodiment(out / "embodiment")
   else:
     shutil.copytree(embodiment_from, out / "embodiment")
-    actuators = [f"{n}_actuator" for n in G1.ACTION_JOINT_NAMES]
+    actuators = [f"{n}_actuator" for n in ROBOT.ACTION_JOINT_NAMES]
   model_path = out / "models" / "policy.onnx"
   inputs, outputs = interface()
   onnx_sha = X.export_model(graph, model_path, bundle_id, provenance, actuators, inputs, outputs)
@@ -142,8 +143,11 @@ def build_bundle(
     PUSH_LABELS=[p[0] for p in pushes],
     PUSHES=[[p[1], p[2]] for p in pushes],
     CONTROLLERS=list(CONTROLLERS),
-    JOINT_NAMES=list(G1.ACTION_JOINT_NAMES),
+    JOINT_NAMES=list(ROBOT.ACTION_JOINT_NAMES),
     FREE_JOINT=E.FREE_JOINT,
+    NJ=K.NJ,
+    STATE_DIM=K.STATE_DIM,
+    ROOT_BODY=ROBOT.PELVIS_BODY,
     OBS_DIM=O.OBS_DIM,
     ACTION_DIM=O.ACTION_DIM,
     HISTORY=O.HISTORY,
@@ -303,7 +307,7 @@ def closed_loop_check(
   model = spec.compile()
   floor = model.geom("floor").id
   data = mujoco.MjData(model)
-  torso = model.body("torso_link").id
+  torso = model.body(ROBOT.TORSO_BODY).id
   sess = X._session(bundle_dir / "models" / "policy.onnx")
 
   class Model:
@@ -332,7 +336,7 @@ def closed_loop_check(
     data.qpos[3:7] = (w, x, y, z)
     data.qvel[0:3] = init["root_linear_velocity"]
     data.qvel[3:6] = init["root_angular_velocity"]
-    for n in G1.ACTION_JOINT_NAMES:
+    for n in ROBOT.ACTION_JOINT_NAMES:
       data.qpos[view.joint_slice(n)] = init["joint_positions"][n]
       data.qvel[view.joint_slice(n, True)] = init["joint_velocities"][n]
     mujoco.mj_forward(model, data)

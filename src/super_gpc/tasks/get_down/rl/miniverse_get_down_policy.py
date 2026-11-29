@@ -1,9 +1,9 @@
 # ruff: noqa: F821
 # Miniverse controller template for the get-down CoLA policy. The exporter
 # prepends constants (START_LABELS, RESET_STATES, PUSH_LABELS, PUSHES,
-# CONTROLLERS, JOINT_NAMES, FREE_JOINT, OBS_DIM, ACTION_DIM, HISTORY, NUM_TOKENS,
-# PAST_TASK_DIM, TASK_FRAME_DIM); Miniverse supplies np, ControllerInitialState
-# and StepResult. Not imported by the package.
+# CONTROLLERS, JOINT_NAMES, FREE_JOINT, NJ, STATE_DIM, ROOT_BODY, OBS_DIM,
+# ACTION_DIM, HISTORY, NUM_TOKENS, PAST_TASK_DIM, TASK_FRAME_DIM);
+# Miniverse supplies np, ControllerInitialState and StepResult. Not imported by the package.
 #
 # An episode starts from the selected joystick-rollout state with the selected
 # push added to the pelvis velocity in its heading frame (as in evaluation:
@@ -52,7 +52,7 @@ class Policy:
       v[1] + s * forward + c * left,
       v[2],
     ]
-    return ControllerInitialState(root_body_id="pelvis", **state)
+    return ControllerInitialState(root_body_id=ROOT_BODY, **state)
 
   def initial_state(self):
     return self._state(0, 0)
@@ -75,7 +75,7 @@ class Policy:
     state = np.concatenate((root, twist, np.asarray(q), np.asarray(qd)))
     if not np.isfinite(state).all():
       raise ValueError("nonfinite generalized state")
-    return state.astype(np.float32).reshape(1, 67)
+    return state.astype(np.float32).reshape(1, STATE_DIM)
 
   def step(self, step):
     data = step.sim_data
@@ -97,7 +97,7 @@ class Policy:
       "pelvis_height_m": float(state[0, 2]),
     }
     if controller == 1:
-      return StepResult(actuation=state[0, 13:40].copy(), metrics=metrics)
+      return StepResult(actuation=state[0, 13 : 13 + NJ].copy(), metrics=metrics)
     uniform = self.rng.random((1, NUM_TOKENS)).astype(np.float32)
     outputs = self.model.run(
       {
@@ -109,7 +109,7 @@ class Policy:
         "past_task": self.past_task,
       }
     )
-    target = np.asarray(outputs["position_targets"], dtype=np.float32).reshape(27)
+    target = np.asarray(outputs["position_targets"], dtype=np.float32).reshape(NJ)
     action = np.asarray(outputs["action"], dtype=np.float32).reshape(1, ACTION_DIM)
     history = np.asarray(outputs["history"], dtype=np.float32).reshape(1, HISTORY * OBS_DIM)
     task = np.asarray(outputs["task_history"], dtype=np.float32).reshape(1, -1)

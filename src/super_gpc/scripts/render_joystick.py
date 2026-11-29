@@ -23,6 +23,7 @@ import numpy as np
 import torch
 from PIL import Image, ImageDraw, ImageFont
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.steering.rl import cola_export as X
 from super_gpc.tasks.steering.rl.cola_run import _policy_from_state
 
@@ -78,7 +79,7 @@ def main() -> None:
       plane = model.geom_type == mujoco.mjtGeom.mjGEOM_PLANE
       model.geom_rgba[plane] = (0.62, 0.64, 0.68, 1.0)
       renderer = mujoco.Renderer(model, args.height, args.width)
-      head = model.body("head_tilt_link").id
+      head = model.body(ROBOT.HEAD_BODY).id
     pelvis = data.qpos[:3].copy()
     look = pelvis if state["lookat"] is None else 0.9 * state["lookat"] + 0.1 * pelvis
     state["lookat"] = look
