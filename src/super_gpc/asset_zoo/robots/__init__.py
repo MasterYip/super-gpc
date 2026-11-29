@@ -17,6 +17,7 @@ DEFAULT_ROBOT = "dollhouse_g1"
 ROBOTS = {
   "dollhouse_g1": "super_gpc.asset_zoo.robots.dollhouse_g1.dollhouse_g1_constants:DOLLHOUSE_G1",
   "unitree_g1_29": "super_gpc.asset_zoo.robots.unitree_g1_29.unitree_g1_29_constants:UNITREE_G1_29",
+  "rp1_28": "super_gpc.asset_zoo.robots.rp1_28.rp1_28_constants:RP1_28",
 }
 
 
