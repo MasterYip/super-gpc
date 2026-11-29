@@ -16,6 +16,7 @@ DEFAULT_ROBOT = "dollhouse_g1"
 # Robot key -> "module:attribute" of its RobotSpec.
 ROBOTS = {
   "dollhouse_g1": "super_gpc.asset_zoo.robots.dollhouse_g1.dollhouse_g1_constants:DOLLHOUSE_G1",
+  "unitree_g1_29": "super_gpc.asset_zoo.robots.unitree_g1_29.unitree_g1_29_constants:UNITREE_G1_29",
 }
 
 

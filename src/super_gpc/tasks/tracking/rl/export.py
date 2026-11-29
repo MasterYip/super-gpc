@@ -225,7 +225,7 @@ VELOCITY_LIMIT_KEY = "dhr.miniverse.actuator_velocity_limit."
 
 
 def write_embodiment(directory: Path, velocity_limit: float | None = None) -> list[str]:
-  """Canonical ``g1_body25_head2`` MJCF edited to the training dynamics.
+  """The robot MJCF (``g1_body25_head2`` for the Dollhouse G1) edited to the training dynamics.
 
   Only attributes the training entity changes are edited in the canonical XML:
   solver options, BeyondMimic armature, position-actuator gains and effort
@@ -233,6 +233,11 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
   and the condim of non-foot collision geoms. Every compiled dynamics array is
   then checked against MJLab's compiled training entity. Returns the canonical
   actuator names, which are in canonical action order.
+
+  An MJCF without an ``<actuator>`` block (MJLab's Unitree G1) gets one
+  position actuator per action joint, in action order, named
+  ``<joint>_actuator`` like the canonical ones; the gains and limits are then
+  set exactly as for canonical actuators.
   """
   import xml.etree.ElementTree as ET
 
@@ -272,7 +277,10 @@ def write_embodiment(directory: Path, velocity_limit: float | None = None) -> li
     elif re.match(r".*_collision", name):  # MJLab CollisionCfg prefix-match semantics
       geom.set("condim", "1")
   actuators = root.find("actuator")
-  assert actuators is not None
+  if actuators is None:
+    actuators = ET.SubElement(root, "actuator")
+    for n in ROBOT.ACTION_JOINT_NAMES:
+      ET.SubElement(actuators, "position", name=f"{n}_actuator", joint=n)
   names = []
   for act in actuators:
     a = ROBOT.ACTUATION[act.get("joint")]

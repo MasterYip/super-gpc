@@ -20,6 +20,7 @@ simulation stack, shadow its `mjlab` namespace, or edit installed dependencies.
 | --- | --- |
 | `pyproject.toml` and `uv.lock` | Package/dependency configuration, pinned MJLab version, CLI and task-plugin entry points |
 | `src/super_gpc/asset_zoo/robots/dollhouse_g1/` | Dollhouse robot configuration on the MJCF from the pinned `dollhouse-robots` package: joint/body mapping, nominal actuation and asset provenance |
+| `src/super_gpc/asset_zoo/robots/unitree_g1_29/` | Unitree G1 29-DoF (headless) configuration on MJLab's own G1 MJCF from the pinned `mjlab` package; selected with `SGPC_ROBOT=unitree_g1_29` |
 | `src/super_gpc/tasks/tracking/tracking_env_cfg.py` | Shared tracking environment construction from MJLab dataclass configs and manager terms |
 | `src/super_gpc/tasks/tracking/config/dollhouse_g1/` | Dollhouse train/play environment variants and task registration, following MJLab's `env_cfgs.py` convention |
 | `src/super_gpc/tasks/tracking/mdp/` | Task observations, motion commands/sampling, rewards, terminations, reset/randomization events and metrics |
