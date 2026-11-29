@@ -53,8 +53,15 @@ def dump(motions: str, out: str, n: int = 512, seed: int = 0) -> None:
     out_d["encoder"] = O.encoder_features(torso, robot, s, fut)
     out_d["increment"] = SI.increment(s, s1); out_d["state_error"] = SI.state_error(s, s1)
     out_d["compose"] = SI.compose(s, SI.increment(s, s1))
-    out_d["soft_failure"] = R.soft_failure(robot, s).double(); out_d["physical_failure"] = R.physical_failure(robot, s).double()
-    out_d["align_ref"] = R.align_reference(b, br).pos if hasattr(R.align_reference(b, br), "pos") else torch.zeros(1)
+    def flat(name, v):
+      if isinstance(v, torch.Tensor): out_d[name] = v.double()
+      elif isinstance(v, (tuple, list)):
+        for i, x in enumerate(v): flat(f"{name}{i}", x)
+      elif hasattr(v, "pos"):
+        for f in ("pos", "quat", "lin_vel", "ang_vel"): flat(f"{name}_{f}", getattr(v, f))
+      else: out_d[name] = torch.as_tensor(float(v), dtype=torch.float64)
+    flat("soft_failure", R.soft_failure(robot, s)); flat("physical_failure", R.physical_failure(robot, s))
+    flat("align_ref", R.align_reference(b, br))
     out_d["anchor_feet"] = torch.tensor([R.ANCHOR, *R.FEET], dtype=torch.float64)
   np.savez(out, **{k: v.cpu().numpy() for k, v in out_d.items()})
   print("dumped", out, {k: tuple(v.shape) for k, v in out_d.items()})
