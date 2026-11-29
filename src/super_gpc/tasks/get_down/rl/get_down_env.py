@@ -24,7 +24,7 @@ os.environ.setdefault("MJLAB_WARP_QUIET", "1")
 from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
 from mjlab.utils.nan_guard import NanGuard  # noqa: E402
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1  # noqa: E402
+from super_gpc.asset_zoo.robots import ROBOT  # noqa: E402
 from super_gpc.rl.cuda_graph import CudaGraphed  # noqa: E402
 from super_gpc.tasks.get_down import mdp as M  # noqa: E402
 from super_gpc.tasks.get_down.get_down_env_cfg import (  # noqa: E402
@@ -32,6 +32,7 @@ from super_gpc.tasks.get_down.get_down_env_cfg import (  # noqa: E402
   dollhouse_g1_get_down_env_cfg,
 )
 from super_gpc.tasks.get_down.rl.get_down_cfg import GetDownCfg  # noqa: E402
+from super_gpc.tasks.tracking.mdp import kinematics as K  # noqa: E402
 from super_gpc.tasks.tracking.mdp import observations as O  # noqa: E402
 from super_gpc.tasks.tracking.mdp.motion_library import POLICY_HZ, MotionLibrary  # noqa: E402
 from super_gpc.tasks.tracking.rl.real_env import capture_set_const  # noqa: E402
@@ -59,7 +60,7 @@ class GetDownEnv:
     self.torso_ids = torch.tensor([names.index(b) for b in M.TORSO_CONTACT_BODIES], device=device)
     self.wrist_ids = torch.tensor([names.index(b) for b in M.WRIST_CONTACT_BODIES], device=device)
     tree = list(self.robot.joint_names)
-    self.a2t = torch.tensor([tree.index(n) for n in G1.ACTION_JOINT_NAMES], device=device)
+    self.a2t = torch.tensor([tree.index(n) for n in ROBOT.ACTION_JOINT_NAMES], device=device)
     self.phys = self.env.event_manager.get_term_cfg("physics").func
     self.starts: M.GetDownStarts = self.env.event_manager.get_term_cfg("start").func
     self.starts.attach(library, bank, self.a2t, cfg.joystick_fraction, seed)
@@ -69,9 +70,11 @@ class GetDownEnv:
     self.batch_kin = CudaGraphed(self.kin)
     self.batch_amp_kin = CudaGraphed(self.amp_kin)
     self.default_q = torch.tensor(
-      [G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES], device=device
+      [ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES], device=device
     )
-    self.scale = torch.tensor([G1.ACTION_SCALE[n] for n in G1.ACTION_JOINT_NAMES], device=device)
+    self.scale = torch.tensor(
+      [ROBOT.ACTION_SCALE[n] for n in ROBOT.ACTION_JOINT_NAMES], device=device
+    )
     soft = self.robot.data.soft_joint_pos_limits[0][self.a2t]
     hard = self.robot.data.joint_pos_limits[0][self.a2t]
     self.soft_lo, self.soft_hi = soft[:, 0].clone(), soft[:, 1].clone()
@@ -101,7 +104,7 @@ class GetDownEnv:
     return O.robot_generalized_state(self.robot, self.env.scene.env_origins, self.a2t)
 
   def _frame(self, s: torch.Tensor, prev_action: torch.Tensor, ids=None, noisy=True):
-    bias = self.phys.context[:, 5 : 5 + G1.NUM_ACTIONS]
+    bias = self.phys.context[:, 5 : 5 + ROBOT.NUM_ACTIONS]
     bias = bias if ids is None else bias[ids]
     if not noisy:
       bias = torch.zeros_like(bias)
@@ -181,7 +184,7 @@ class GetDownEnv:
       print(f"[sim] non-finite state in {int(diverged.sum())} env(s)", flush=True)
       s_next = torch.where(diverged[:, None], s, s_next)
     body = self.batch_kin(s_next)
-    q = s_next[:, 13:40]
+    q = s_next[:, K.Q]
     per_body, total = self.floor_forces()
     rate = (action - self.prev_action) * self.scale  # target change (rad)
     impact = M.impact_weights(cfg, self.impact_progress)

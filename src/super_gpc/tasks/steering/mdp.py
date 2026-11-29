@@ -24,10 +24,21 @@ import math
 
 import torch
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp import kinematics as K
 
-NECK = slice(25, 27)  # head pan, head tilt in canonical action order
-WAIST_YAW = 12  # waist yaw, roll, pitch follow in action order
+# Head pan, head tilt in canonical action order (25:27 for the Dollhouse G1);
+# None without a head.
+NECK = ROBOT.NECK if ROBOT.HAS_HEAD else None
+WAIST_YAW = ROBOT.WAIST_YAW  # waist yaw, roll, pitch follow in action order (12)
+
+
+def _require_head() -> None:
+  if not ROBOT.HAS_HEAD:
+    raise NotImplementedError(
+      f"{ROBOT.ROBOT_ID} has no head: steering gaze (neck targets, neck mask) needs a "
+      "headless implementation"
+    )
 
 
 def rotate_xy(v: torch.Tensor, angle: torch.Tensor) -> torch.Tensor:
@@ -47,11 +58,12 @@ def neck_targets(state: torch.Tensor, command: torch.Tensor, pan_max: float, til
   axes and pitch, solved exactly through the pelvis orientation and the
   waist yaw (z), roll (x) and pitch (y) joints. All rest orientations are
   identity; positive tilt pitches the head down."""
+  _require_head()
   quat = state[:, 3:7]
   g = yaw_wxyz(quat) + torch.atan2(command[:, 5], command[:, 4])
   p = command[:, 6]
   d = K.quat_rotate_inv(quat, torch.stack((p.cos() * g.cos(), p.cos() * g.sin(), p.sin()), -1))
-  q = state[:, 13 + WAIST_YAW : 16 + WAIST_YAW]
+  q = state[:, K.Q.start + WAIST_YAW : K.Q.start + WAIST_YAW + 3]
   x, y, z = d.unbind(-1)
   c, s = q[:, 0].cos(), q[:, 0].sin()
   x, y = c * x + s * y, -s * x + c * y
@@ -67,9 +79,11 @@ def neck_targets(state: torch.Tensor, command: torch.Tensor, pan_max: float, til
 def mask_neck(state, prev_action, default_q, scale):
   """The CoLA's view of the robot: neck joints at the pose its previous
   normalized neck action commanded, at rest."""
+  _require_head()
   out = state.clone()
-  out[:, 13 + NECK.start : 13 + NECK.stop] = (default_q + scale * prev_action)[:, NECK]
-  out[:, 40 + NECK.start : 40 + NECK.stop] = 0.0
+  q0, qd0 = K.Q.start, K.QD.start
+  out[:, q0 + NECK.start : q0 + NECK.stop] = (default_q + scale * prev_action)[:, NECK]
+  out[:, qd0 + NECK.start : qd0 + NECK.stop] = 0.0
   return out
 
 

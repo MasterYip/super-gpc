@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 
+from super_gpc.asset_zoo.robots import ROBOT
+
 
 @dataclass
 class RlftCfg:
@@ -102,7 +104,7 @@ class ColaCfg(RlftCfg):
   arm_pose_weight: float = -0.05  # per rad^2 of arm offset from the default pose
   # --- Source: episodes -----------------------------------------------------
   episode_steps: int = 1000  # 20 s
-  fallen_height: float = 0.45  # pelvis height
+  fallen_height: float = ROBOT.FALLEN_PELVIS_HEIGHT  # pelvis height (0.45 m)
   fallen_uprightness: float = 0.6
   fallen_grace_steps: int = 150
   joint_limit_terminate_rad: float = 1.0  # beyond the physical range
@@ -111,4 +113,6 @@ class ColaCfg(RlftCfg):
   @property
   def command_dim(self) -> int:
     """Local command width: velocity and facing, plus the gaze direction and pitch."""
+    if not ROBOT.HAS_HEAD:
+      raise NotImplementedError(f"{ROBOT.ROBOT_ID} has no head: the gaze command needs one")
     return 7

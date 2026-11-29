@@ -17,11 +17,12 @@ from mjlab.envs.mdp import events as mjlab_events
 from mjlab.managers.event_manager import EventTermCfg
 from mjlab.sensor import ContactMatch, ContactSensorCfg
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.config.dollhouse_g1.env_cfgs import dollhouse_g1_tracking_env_cfg
 from super_gpc.tasks.tracking.mdp.events import PhysicsRandomization
 
 CONTACT_SENSOR = "nonfoot_contact"
-FOOT_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link")
+FOOT_BODIES = ROBOT.FOOT_BODIES
 
 
 def dollhouse_g1_steering_env_cfg(

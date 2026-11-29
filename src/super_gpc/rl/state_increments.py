@@ -1,22 +1,23 @@
 """Velocity-delta dynamics with SuperMimic's analytic pose integration.
 
 Prediction: current-pelvis-frame linear/angular velocity deltas (3 each),
-then 27 joint velocity deltas. Stored angular velocity is body-frame, so
+then NJ (27) joint velocity deltas. Stored angular velocity is body-frame, so
 next-state angular velocity must be transported between pelvis frames.
 Pose integrates the current velocity plus 0.625 of the delta, matching four
 semi-implicit physics substeps per control step. No pose correction is learned.
-Full 66-channel state errors still supervise pose and velocity over rollouts.
+Full (12 + 2 NJ)-channel state errors still supervise pose and velocity over rollouts.
 """
 
 from __future__ import annotations
 
 import torch
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp import kinematics as K
 from super_gpc.tasks.tracking.tracking_env_cfg import DECIMATION, PHYSICS_DT
 
-INCREMENT_DIM = 33
-STATE_ERROR_DIM = 66
+INCREMENT_DIM = ROBOT.INCREMENT_DIM
+STATE_ERROR_DIM = ROBOT.STATE_ERROR_DIM
 
 
 def _heading(state: torch.Tensor) -> torch.Tensor:
@@ -33,7 +34,7 @@ def increment(state: torch.Tensor, nxt: torch.Tensor) -> torch.Tensor:
     (
       K.quat_rotate_inv(q, nxt[..., 7:10] - state[..., 7:10]),
       K.quat_rotate_inv(q, K.quat_rotate(q_next, nxt[..., 10:13])) - state[..., 10:13],
-      nxt[..., 40:67] - state[..., 40:67],
+      nxt[..., K.QD] - state[..., K.QD],
     ),
     -1,
   )
@@ -48,7 +49,7 @@ def state_error(state: torch.Tensor, nxt: torch.Tensor) -> torch.Tensor:
       _to_heading(H, nxt[..., 0:3] - state[..., 0:3]),
       dq,
       _to_heading(H, nxt[..., 7:10] - state[..., 7:10]),
-      nxt[..., 10:67] - state[..., 10:67],
+      nxt[..., 10 : K.STATE_DIM] - state[..., 10 : K.STATE_DIM],
     ),
     -1,
   )
@@ -61,8 +62,8 @@ def compose(state: torch.Tensor, inc: torch.Tensor) -> torch.Tensor:
   q, w = state[..., 3:7], state[..., 10:13]
   dv, dw, dvj = inc[..., :3], inc[..., 3:6], inc[..., 6:]
   quat = K.normalize(K.quat_mul(q, K.quat_from_rotvec((w + c * dw) * dt)))
-  joint_q = state[..., 13:40] + (state[..., 40:67] + c * dvj) * dt
-  joint_v = state[..., 40:67] + dvj
+  joint_q = state[..., K.Q] + (state[..., K.QD] + c * dvj) * dt
+  joint_v = state[..., K.QD] + dvj
   return torch.cat(
     (
       state[..., 0:3] + (state[..., 7:10] + c * K.quat_rotate(q, dv)) * dt,

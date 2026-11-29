@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import mujoco
 import torch
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp import kinematics as K
 from super_gpc.tasks.tracking.mdp.commands import (
   RESET_POSE_RANGE,
@@ -35,15 +35,11 @@ if TYPE_CHECKING:
   from mjlab.managers.event_manager import EventTermCfg
 
 # Bodies read by the task input, the critic and the lying gate, in this order.
-BODIES = ("pelvis", "torso_link", "head_tilt_link")
+# The critic reads the head height (``estimated_features``).
+BODIES = (ROBOT.PELVIS_BODY, ROBOT.TORSO_BODY, ROBOT.HEAD_BODY)
 PELVIS, TORSO, HEAD = 0, 1, 2
-TORSO_CONTACT_BODIES = ("torso_link",)
-WRIST_CONTACT_BODIES = (
-  "left_wrist_roll_link",
-  "left_wrist_hand_link",
-  "right_wrist_roll_link",
-  "right_wrist_hand_link",
-)
+TORSO_CONTACT_BODIES = ROBOT.TORSO_CONTACT_BODIES
+WRIST_CONTACT_BODIES = ROBOT.WRIST_CONTACT_BODIES
 TASK_FRAME_DIM = 6
 TASK_FRAMES = 5
 TASK_DIM = TASK_FRAME_DIM * TASK_FRAMES
@@ -51,21 +47,18 @@ TASK_DIM = TASK_FRAME_DIM * TASK_FRAMES
 LABELS = ("standing", "moving", "disturbed")
 
 # Key bodies of the AMP frame, in this order (the torso first: on_back reads it).
-AMP_BODIES = (
-  "torso_link",
-  "head_tilt_link",
-  "left_wrist_hand_link",
-  "right_wrist_hand_link",
-  "left_ankle_roll_link",
-  "right_ankle_roll_link",
-)
-AMP_FRAME_DIM = 1 + 6 + 3 + 3 + 2 * K.NJ + 3 * len(AMP_BODIES)  # 85
+AMP_BODIES = ROBOT.GET_DOWN_AMP_BODIES
+AMP_FRAME_DIM = 1 + 6 + 3 + 3 + 2 * K.NJ + 3 * len(AMP_BODIES)  # 85 for the Dollhouse G1
 AMP_DIM = 2 * AMP_FRAME_DIM
 
 
 def build_kinematics(device: str, bodies: tuple[str, ...] = BODIES) -> K.Kinematics:
-  mj = mujoco.MjModel.from_xml_path(str(G1.mjcf_path()))
-  return K.Kinematics(mj, G1.ACTION_JOINT_NAMES, bodies).to(device)
+  if not ROBOT.HAS_HEAD and None in bodies:
+    raise NotImplementedError(
+      f"{ROBOT.ROBOT_ID} has no head: the get-down critic reads the head height (HEAD)"
+    )
+  mj = mujoco.MjModel.from_xml_path(str(ROBOT.mjcf_path()))
+  return K.Kinematics(mj, ROBOT.ACTION_JOINT_NAMES, bodies).to(device)
 
 
 # --- task input and critic features -------------------------------------------
@@ -173,7 +166,7 @@ def amp_frame(body: K.BodyStates, state: torch.Tensor) -> torch.Tensor:
   """One AMP frame (85) over ``AMP_BODIES``: pelvis height (1); pelvis
   orientation in the heading frame as its forward and up axes (6); pelvis
   linear velocity in the heading frame (3); pelvis angular velocity in the
-  pelvis frame (3); joint positions and velocities (54); key-body positions
+  pelvis frame (3); joint positions and velocities (2 NJ, 54); key-body positions
   relative to the pelvis in the heading frame (18)."""
   q = state[..., 3:7]
   Ht = heading_frame(q).transpose(-1, -2)
@@ -188,7 +181,7 @@ def amp_frame(body: K.BodyStates, state: torch.Tensor) -> torch.Tensor:
       R[..., :, 2],
       v,
       state[..., 10:13],
-      state[..., 13:67],
+      state[..., K.JOINT_STATE],
       rel.flatten(-2),
     ),
     -1,
@@ -283,7 +276,7 @@ class GetDownStarts:
   drawn joystick-rollout state turned to a uniform heading; otherwise from a
   uniform one-second bin of the motion archive with the Stage 1 root pose,
   root velocity and +-0.1 rad joint perturbations (the archive supplies
-  starts only, never a reference). ``assignment`` (N, 67), set by an
+  starts only, never a reference). ``assignment`` (N, STATE_DIM), set by an
   evaluator, writes exact states instead. The library, bank and joint map
   are attached after environment construction; the startup reset before
   that leaves the default pose.

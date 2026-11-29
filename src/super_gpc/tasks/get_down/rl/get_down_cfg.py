@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.steering.rl.cola_cfg import RlftCfg
 
 # bones-floor "spread_out_R_001" takes (stand, squat, sit, roll onto the back, lie spread
@@ -41,13 +42,13 @@ class GetDownCfg(RlftCfg):
   action_rate_weight: float = 0.1
   joint_limit_weight: float = 10.0
   # --- Choice: lying gate and impact schedule --------------------------------
-  lying_height: float = 0.2  # torso_link height below which the robot can be lying (m)
+  lying_height: float = ROBOT.LYING_TORSO_HEIGHT  # 0.2: torso height below which it can lie (m)
   lying_horizontal: float = 0.8  # |torso x . world z| above this (37 deg band)
   impact_ramp_iterations: int = 500
   # --- Choice: pelvis height ----------------------------------------------------
   pelvis_weight: float = 0.5
-  pelvis_low: float = 0.10  # reference lying pelvis height (m)
-  pelvis_stand: float = 0.78  # frozen-prior standing pelvis height (m)
+  pelvis_low: float = ROBOT.LYING_PELVIS_HEIGHT  # 0.10: reference lying pelvis height (m)
+  pelvis_stand: float = ROBOT.STANDING_PELVIS_HEIGHT  # 0.78: frozen-prior standing pelvis (m)
   # --- Choice: AMP style reward -------------------------------------------------
   amp_weight: float = 1.0
   reference_clips: tuple[str, ...] = REFERENCE_CLIPS

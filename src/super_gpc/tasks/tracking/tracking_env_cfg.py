@@ -19,6 +19,7 @@ from mjlab.sim import MujocoCfg, SimulationCfg
 from mjlab.terrains import TerrainEntityCfg
 from mjlab.viewer import ViewerConfig
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp.commands import (
   RESET_POSE_RANGE,
   RESET_VELOCITY_RANGE,
@@ -69,7 +70,9 @@ def make_tracking_env_cfg(
       mujoco=MujocoCfg(timestep=PHYSICS_DT, iterations=10, ls_iterations=20),
     ),
     viewer=ViewerConfig(
-      origin_type=ViewerConfig.OriginType.ASSET_BODY, entity_name="robot", body_name="torso_link"
+      origin_type=ViewerConfig.OriginType.ASSET_BODY,
+      entity_name="robot",
+      body_name=ROBOT.TORSO_BODY,
     ),
     decimation=DECIMATION,
     episode_length_s=EPISODE_LENGTH_S,

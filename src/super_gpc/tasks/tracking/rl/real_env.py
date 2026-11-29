@@ -21,10 +21,11 @@ os.environ.setdefault("MJLAB_WARP_QUIET", "1")
 from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
 from mjlab.utils.nan_guard import NanGuard  # noqa: E402
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1  # noqa: E402
+from super_gpc.asset_zoo.robots import ROBOT  # noqa: E402
 from super_gpc.tasks.tracking.config.dollhouse_g1.env_cfgs import (  # noqa: E402
   dollhouse_g1_tracking_env_cfg,
 )
+from super_gpc.tasks.tracking.mdp import kinematics as K  # noqa: E402
 from super_gpc.tasks.tracking.mdp import observations as O  # noqa: E402
 from super_gpc.tasks.tracking.mdp import rewards as R  # noqa: E402
 from super_gpc.tasks.tracking.mdp.commands import (  # noqa: E402
@@ -165,7 +166,7 @@ class RealEnv:
     self.device, self.num_envs = device, num_envs
     self.robot = self.env.scene["robot"]
     tree = list(self.robot.joint_names)
-    self.a2t = torch.tensor([tree.index(n) for n in G1.ACTION_JOINT_NAMES], device=device)
+    self.a2t = torch.tensor([tree.index(n) for n in ROBOT.ACTION_JOINT_NAMES], device=device)
     self.cmd: MotionCommand = self.env.command_manager.get_term("motion")  # type: ignore[assignment]
     self.cmd.attach(library, sampler, self.a2t)
     phys = self.env.event_manager.get_term_cfg("physics").func
@@ -175,7 +176,7 @@ class RealEnv:
     self.kin, self.kin_torso = kin, kin_torso
     self.gamma, self.episode_steps = gamma, episode_steps
     self.default_q = torch.tensor(
-      [G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES], device=device
+      [ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES], device=device
     )
     soft = self.robot.data.soft_joint_pos_limits[0][self.a2t]
     self.soft_lo, self.soft_hi = soft[:, 0].clone(), soft[:, 1].clone()
@@ -213,7 +214,7 @@ class RealEnv:
 
   def observe(self, state: torch.Tensor, prev_action: torch.Tensor, ids=None) -> torch.Tensor:
     ctx = self.context if ids is None else self.context[ids]
-    clean = O.actor_observation(state, prev_action, ctx[:, 5 : 5 + G1.NUM_ACTIONS], self.default_q)
+    clean = O.actor_observation(state, prev_action, ctx[:, 5 : 5 + ROBOT.NJ], self.default_q)
     return O.add_sensor_noise(clean, self.noise)
 
   def reset(self, env_ids: torch.Tensor | None = None, assignment=None) -> None:
@@ -254,7 +255,7 @@ class RealEnv:
       ref_b,
       action,
       prev_action,
-      s_next[:, 13:40],
+      s_next[:, K.Q],
       self.soft_lo,
       self.soft_hi,
       anchor=self.reward_anchor,
@@ -265,7 +266,7 @@ class RealEnv:
       terms["diagnostic"] = terms["total"] / self.reward_scale
     else:
       terms["diagnostic"] = R.tracking_reward(
-        robot_b, ref_b, action, prev_action, s_next[:, 13:40], self.soft_lo, self.soft_hi
+        robot_b, ref_b, action, prev_action, s_next[:, K.Q], self.soft_lo, self.soft_hi
       )["total"]
     return terms
 

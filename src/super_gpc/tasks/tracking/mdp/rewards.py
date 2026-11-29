@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import torch
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp import kinematics as K
 
-ANCHOR = 1
-FEET = (5, 8)  # left/right_ankle_roll_link in canonical TRACKED_BODIES order
-CONTACT_Z = 0.045  # metres, ankle-roll link origin (not sole or COM)
+# Positions in TRACKED_BODIES: 1 and (5, 8) for the Dollhouse G1.
+ANCHOR = ROBOT.tracked_index(ROBOT.ANCHOR_BODY)
+FEET = tuple(ROBOT.tracked_index(b) for b in ROBOT.FOOT_BODIES)  # left, right
+CONTACT_Z = ROBOT.FOOT_CONTACT_Z  # metres, foot link origin (not sole or COM)
+assert ROBOT.tracked_index(ROBOT.PELVIS_BODY) == 0, "TRACKED_BODIES must start at the pelvis"
 MAX_REWARD = 5.0
 TERMS = (
   "body_pos",

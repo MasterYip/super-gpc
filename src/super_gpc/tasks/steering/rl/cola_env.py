@@ -21,7 +21,7 @@ import mujoco  # noqa: E402
 from mjlab.envs import ManagerBasedRlEnv  # noqa: E402
 from mjlab.utils.nan_guard import NanGuard  # noqa: E402
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1  # noqa: E402
+from super_gpc.asset_zoo.robots import ROBOT  # noqa: E402
 from super_gpc.rl.cuda_graph import CudaGraphed  # noqa: E402
 from super_gpc.tasks.steering import mdp as M  # noqa: E402
 from super_gpc.tasks.steering.rl.cola_cfg import ColaCfg  # noqa: E402
@@ -29,15 +29,16 @@ from super_gpc.tasks.steering.steering_env_cfg import (  # noqa: E402
   CONTACT_SENSOR,
   dollhouse_g1_steering_env_cfg,
 )
+from super_gpc.tasks.tracking.mdp import kinematics as K  # noqa: E402
 from super_gpc.tasks.tracking.mdp import observations as O  # noqa: E402
 from super_gpc.tasks.tracking.mdp.kinematics import Kinematics  # noqa: E402
 from super_gpc.tasks.tracking.mdp.motion_library import POLICY_HZ  # noqa: E402
 from super_gpc.tasks.tracking.rl.real_env import capture_set_const  # noqa: E402
 
 PRIVILEGED_DIM = 7
-GAZE_BODIES = ("head_tilt_link", "left_ankle_roll_link", "right_ankle_roll_link")
+GAZE_BODIES = (ROBOT.HEAD_BODY, *ROBOT.FOOT_BODIES)
 ARM_JOINTS = tuple(
-  n for n in G1.ACTION_JOINT_NAMES if "shoulder" in n or "elbow" in n or "wrist" in n
+  n for n in ROBOT.ACTION_JOINT_NAMES if "shoulder" in n or "elbow" in n or "wrist" in n
 )
 OFFCENTER_GAZE_RAD = 0.3  # look targets scored by idle/offcenter_look_error_rad
 
@@ -56,6 +57,10 @@ class SteeringEnv:
     device: str,
     seed: int,
   ):
+    if not ROBOT.HAS_HEAD:
+      raise NotImplementedError(
+        f"{ROBOT.ROBOT_ID} has no head: steering overrides the neck and scores the head link"
+      )
     self.cfg, self.device, self.num_envs = cfg, device, num_envs
     env_cfg = dollhouse_g1_steering_env_cfg(
       num_envs, cfg.episode_steps / POLICY_HZ, cfg.reset_joint_noise
@@ -65,13 +70,15 @@ class SteeringEnv:
     self.robot = self.env.scene["robot"]
     self.contact = self.env.scene[CONTACT_SENSOR]
     tree = list(self.robot.joint_names)
-    self.a2t = torch.tensor([tree.index(n) for n in G1.ACTION_JOINT_NAMES], device=device)
+    self.a2t = torch.tensor([tree.index(n) for n in ROBOT.ACTION_JOINT_NAMES], device=device)
     self.phys = self.env.event_manager.get_term_cfg("physics").func
     self.default_q = torch.tensor(
-      [G1.DEFAULT_JOINT_POS[n] for n in G1.ACTION_JOINT_NAMES], device=device
+      [ROBOT.DEFAULT_JOINT_POS[n] for n in ROBOT.ACTION_JOINT_NAMES], device=device
     )
-    self.arm = torch.tensor([G1.ACTION_JOINT_NAMES.index(n) for n in ARM_JOINTS], device=device)
-    self.scale = torch.tensor([G1.ACTION_SCALE[n] for n in G1.ACTION_JOINT_NAMES], device=device)
+    self.arm = torch.tensor([ROBOT.ACTION_JOINT_NAMES.index(n) for n in ARM_JOINTS], device=device)
+    self.scale = torch.tensor(
+      [ROBOT.ACTION_SCALE[n] for n in ROBOT.ACTION_JOINT_NAMES], device=device
+    )
     soft = self.robot.data.soft_joint_pos_limits[0][self.a2t]
     hard = self.robot.data.joint_pos_limits[0][self.a2t]
     self.soft_lo, self.soft_hi = soft[:, 0].clone(), soft[:, 1].clone()
@@ -81,8 +88,8 @@ class SteeringEnv:
     self.commands = M.SteeringCommands(num_envs, device, cfg, seed)
     # Head and ankle poses from the clean generalized state (MJLab body
     # quantities lag one substep behind qpos/qvel).
-    mj = mujoco.MjModel.from_xml_path(str(G1.mjcf_path()))
-    self.kin = Kinematics(mj, G1.ACTION_JOINT_NAMES, GAZE_BODIES).to(device)
+    mj = mujoco.MjModel.from_xml_path(str(ROBOT.mjcf_path()))
+    self.kin = Kinematics(mj, ROBOT.ACTION_JOINT_NAMES, GAZE_BODIES).to(device)
     self.bodies = CudaGraphed(self.kin)  # full-batch calls; eager kinematics launch ~700 kernels
     n = num_envs
     self.history = torch.zeros(n, O.HISTORY, O.OBS_DIM, device=device)
@@ -105,7 +112,7 @@ class SteeringEnv:
     return O.robot_generalized_state(self.robot, self.env.scene.env_origins, self.a2t)
 
   def _frame(self, s: torch.Tensor, prev_action: torch.Tensor, ids=None, noisy=True):
-    bias = self.phys.context[:, 5 : 5 + G1.NUM_ACTIONS]
+    bias = self.phys.context[:, 5 : 5 + ROBOT.NUM_ACTIONS]
     bias = bias if ids is None else bias[ids]
     if not noisy:
       bias = torch.zeros_like(bias)
@@ -184,7 +191,7 @@ class SteeringEnv:
       print(f"[sim] non-finite state in {int(diverged.sum())} env(s)", flush=True)
       s_next = torch.where(diverged[:, None], s, s_next)
     yaw = M.yaw_wxyz(s_next[:, 3:7])
-    q = s_next[:, 13:40]
+    q = s_next[:, K.Q]
     force = self.contact.data.force.norm(dim=-1)
     contacts = (force > cfg.contact_threshold_n).float().sum(-1)
     rate = (action - self.prev_action) * self.scale  # target change (rad)

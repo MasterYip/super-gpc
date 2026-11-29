@@ -27,7 +27,7 @@ from pathlib import Path
 
 import torch
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl.networks import Tracker, tracker_weights
 from super_gpc.tasks.tracking.mdp import observations as O
 from super_gpc.tasks.tracking.mdp.motion_library import MotionLibrary
@@ -107,9 +107,9 @@ def provenance(cfg: Stage1Cfg, motions: Path | None, device: str, examples: list
     }
     | {"prepared_manifest_sha256": E.sha256(motions / "manifest.json") if motions else None},
     "robot": {
-      "id": G1.ROBOT_ID,
-      "robots_revision": G1.ROBOTS_REVISION,
-      "mjcf_sha256": G1.MJCF_SHA256,
+      "id": ROBOT.ROBOT_ID,
+      "robots_revision": ROBOT.ROBOTS_REVISION,
+      "mjcf_sha256": ROBOT.MJCF_SHA256,
     },
     "hardware": hw,
     "examples": examples,

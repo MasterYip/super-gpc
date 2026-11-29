@@ -34,7 +34,7 @@ from pathlib import Path
 import mujoco
 import torch
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl import state_increments as SI
 from super_gpc.rl.networks import Critic, Tracker, WorldModel
 from super_gpc.rl.optim import MuonAdam
@@ -50,14 +50,14 @@ from super_gpc.tasks.tracking.mdp.motion_library import POLICY_HZ, MotionLibrary
 from super_gpc.tasks.tracking.rl.real_env import RealEnv, reference_window
 from super_gpc.tasks.tracking.rl.stage1_cfg import Stage1Cfg
 
-NA = G1.NUM_ACTIONS
+NA = ROBOT.NUM_ACTIONS
 CRITIC_DIM = O.LOCAL_STATE_DIM + CONTEXT_DIM + NA + O.ENCODER_DIM + 6 + 1
 
 
 def build_kinematics(device: str) -> tuple[Kinematics, Kinematics]:
-  mj = mujoco.MjModel.from_xml_path(str(G1.mjcf_path()))
-  kin = Kinematics(mj, G1.ACTION_JOINT_NAMES, G1.TRACKED_BODIES).to(device)
-  torso = Kinematics(mj, G1.ACTION_JOINT_NAMES, (G1.ANCHOR_BODY,)).to(device)
+  mj = mujoco.MjModel.from_xml_path(str(ROBOT.mjcf_path()))
+  kin = Kinematics(mj, ROBOT.ACTION_JOINT_NAMES, ROBOT.TRACKED_BODIES).to(device)
+  torso = Kinematics(mj, ROBOT.ACTION_JOINT_NAMES, (ROBOT.ANCHOR_BODY,)).to(device)
   return kin, torso
 
 
@@ -191,7 +191,7 @@ class Stage1Trainer:
     self.replay = Replay(cfg.replay_capacity, cfg.num_envs, device)
     self.default_q = self.train_env.default_q
     self.action_scale = torch.tensor(
-      [G1.ACTION_SCALE[n] for n in G1.ACTION_JOINT_NAMES], device=device
+      [ROBOT.ACTION_SCALE[n] for n in ROBOT.ACTION_JOINT_NAMES], device=device
     )
     self.soft_lo, self.soft_hi = self.train_env.soft_lo, self.train_env.soft_hi
     self.noise = O.noise_scale(device)
@@ -304,7 +304,7 @@ class Stage1Trainer:
       self.kin(ref_next),
       action,
       prev_action,
-      s_next[..., 13:40],
+      s_next[..., K.Q],
       self.soft_lo,
       self.soft_hi,
       anchor=self.cfg.reward_anchor,
@@ -991,7 +991,7 @@ class Stage1Trainer:
       for k, v in acc.items():
         metrics[f"eval_{split}{tag}/{k}"] = float((v[sel] / st).mean())
       metrics |= J.target_rate_metrics(
-        {k: v[sel] for k, v in rates.items()}, G1.ACTION_JOINT_NAMES, f"eval_{split}{tag}/"
+        {k: v[sel] for k, v in rates.items()}, ROBOT.ACTION_JOINT_NAMES, f"eval_{split}{tag}/"
       )
     # Eval rollouts never enter replay; without a validation split the
     # model error is measured on all of them.
@@ -1029,7 +1029,7 @@ class Stage1Trainer:
       ref = self.eval_lib.state(clip, frame + 1)
       a, prev = traj["action"][t0 + k - 1, e], traj["prev_action"][t0 + k - 1, e]
       r_pred = R.tracking_reward(
-        self.kin(s), self.kin(ref), a, prev, s[:, 13:40], self.soft_lo, self.soft_hi
+        self.kin(s), self.kin(ref), a, prev, s[:, K.Q], self.soft_lo, self.soft_hi
       )["total"]
       r_true = traj["reward"][t0 + k - 1, e]
       bp, bt = self.kin(s, velocities=False).pos, self.kin(true, velocities=False).pos
@@ -1041,10 +1041,10 @@ class Stage1Trainer:
           K.quat_angle_sq(s[:, 3:7], true[:, 3:7]).sqrt().mean()
         ),
         f"model_heldout{tag}/joint_pos_rmse_rad_{k}step": float(
-          (s[:, 13:40] - true[:, 13:40]).pow(2).mean().sqrt()
+          (s[:, K.Q] - true[:, K.Q]).pow(2).mean().sqrt()
         ),
         f"model_heldout{tag}/joint_vel_rmse_{k}step": float(
-          (s[:, 40:67] - true[:, 40:67]).pow(2).mean().sqrt()
+          (s[:, K.QD] - true[:, K.QD]).pow(2).mean().sqrt()
         ),
         f"model_heldout{tag}/body_pos_err_m_{k}step": float((bp - bt).norm(dim=-1).mean()),
         f"model_heldout{tag}/reward_abs_err_{k}step": float((r_pred - r_true).abs().mean()),

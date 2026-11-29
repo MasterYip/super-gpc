@@ -22,7 +22,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl.networks import Tracker
 from super_gpc.tasks.tracking.mdp import jitter as J
 from super_gpc.tasks.tracking.mdp import kinematics as K
@@ -31,7 +31,7 @@ from super_gpc.tasks.tracking.mdp import rewards as R
 from super_gpc.tasks.tracking.mdp.motion_library import POLICY_HZ
 from super_gpc.tasks.tracking.tracking_env_cfg import DECIMATION
 
-FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
+FEET = ROBOT.FOOT_BODIES
 
 
 def quiet_poses(motions: Path, count: int = 5) -> list[dict]:
@@ -52,7 +52,8 @@ def quiet_poses(motions: Path, count: int = 5) -> list[dict]:
     i = int(window.argmin())
     row = c["offset"] + i + POLICY_HZ // 2
     q = np.asarray(qpos[row])
-    if q[2] > 0.70 and abs(q[4]) < 0.1 and abs(q[5]) < 0.1:  # upright pelvis (WXYZ)
+    upright = q[2] > ROBOT.UPRIGHT_PELVIS_HEIGHT  # pelvis height, then WXYZ tilt
+    if upright and abs(q[4]) < 0.1 and abs(q[5]) < 0.1:
       cands.append((float(window[i]), c["name"], int(row)))
   cands.sort()
   return [
@@ -80,12 +81,12 @@ def standing_check(
   spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0.0, 0.0, 0.05])
   model = spec.compile()
   data = mujoco.MjData(model)
-  names = G1.ACTION_JOINT_NAMES
+  names = ROBOT.ACTION_JOINT_NAMES
   jq = [int(model.jnt_qposadr[model.joint(n).id]) for n in names]
   jv = [int(model.jnt_dofadr[model.joint(n).id]) for n in names]
   feet = [model.body(n).id for n in FEET]
-  default_q = torch.tensor([G1.DEFAULT_JOINT_POS[n] for n in names])
-  scale = torch.tensor([G1.ACTION_SCALE[n] for n in names])
+  default_q = torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in names])
+  scale = torch.tensor([ROBOT.ACTION_SCALE[n] for n in names])
   noise_scale = O.noise_scale("cpu")
   gen = torch.Generator().manual_seed(seed)
   tracker = copy.deepcopy(tracker).cpu().eval()
@@ -102,12 +103,12 @@ def standing_check(
   with torch.no_grad():
     for p, pose in enumerate(poses):
       q = np.asarray(pose["qpos"], np.float64)
-      ref = torch.zeros(1, 67)
+      ref = torch.zeros(1, K.STATE_DIM)
       ref[0, 0:7] = torch.from_numpy(q[0:7]).float()
-      ref[0, 13:40] = torch.from_numpy(q[7:34]).float()
-      future = ref[:, None].expand(1, O.FUTURE, 67)
+      ref[0, K.Q] = torch.from_numpy(q[7 : 7 + K.NJ]).float()
+      future = ref[:, None].expand(1, O.FUTURE, K.STATE_DIM)
       mujoco.mj_resetData(model, data)
-      data.qpos[0:7], data.qpos[jq] = q[0:7], q[7:34]
+      data.qpos[0:7], data.qpos[jq] = q[0:7], q[7 : 7 + K.NJ]
       data.qpos[2] += start_raise_m
       mujoco.mj_forward(model, data)
       feet0 = data.xpos[feet, :2].copy()
@@ -129,7 +130,7 @@ def standing_check(
           mujoco.mj_step(model, data)
         s1 = state()
         if i >= J.SETTLE_STEPS:
-          errs.append(float((s1[0, 13:40] - ref[0, 13:40]).square().mean().sqrt()))
+          errs.append(float((s1[0, K.Q] - ref[0, K.Q]).square().mean().sqrt()))
         prev = a
         if bool(R.physical_failure(s1, ref)[0]):
           fell = i + 1

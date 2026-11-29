@@ -22,7 +22,7 @@ from pathlib import Path
 
 import torch
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.rl import prior as P
 from super_gpc.rl.networks import FSQ_HALF_LEVELS
 from super_gpc.tasks.tracking.mdp import kinematics as K
@@ -30,14 +30,14 @@ from super_gpc.tasks.tracking.mdp import observations as O
 from super_gpc.tasks.tracking.mdp.motion_library import POLICY_HZ, MotionLibrary
 from super_gpc.tasks.tracking.rl.real_env import RealEnv
 
-FALL_HEIGHT_M = 0.45  # fallen when the pelvis is below this ...
+FALL_HEIGHT_M = ROBOT.FALLEN_PELVIS_HEIGHT  # fallen when the pelvis is below this ...
 FALL_UPRIGHT = 0.6  # ... or uprightness (body z . world z) is below this
 STUCK_FRAMES = 50  # stuck: this many consecutive fallen frames ...
 STUCK_MOVE_M = 0.20  # ... while the pelvis moves less than this horizontally
 APD_FRAMES = 500  # diversity window: the first 10 s at 50 Hz
 JERK_WINDOW_S = 0.4  # GPC C.3, Hogan and Sternad (2009)
 JERK_MIN_PATH_M = 0.01  # windows with less body travel are skipped (jerk undefined)
-FEET = ("left_ankle_roll_link", "right_ankle_roll_link")
+FEET = ROBOT.FOOT_BODIES
 
 
 def start_clips(motions: Path, count: int) -> list[str]:
@@ -195,7 +195,7 @@ def _metrics(traj: dict, per_start: bool = False) -> dict:
   root, up = traj["root"].double(), traj["up"].double()
   world = traj["bodies"][..., :3].double()
   pose = traj["bodies"][..., 3:].double()
-  feet = [G1.TRACKED_BODIES.index(n) for n in FEET]
+  feet = [ROBOT.TRACKED_BODIES.index(n) for n in FEET]
   out: dict[str, dict] = {}
   N = root.shape[2]
   off_diag = ~torch.eye(N, dtype=torch.bool)

@@ -1,8 +1,9 @@
 """Reference-motion corpus preparation and GPU motion library.
 
 Prepared format (one directory):
-  qpos.npy  (T, 34) float32: pelvis pos (3), WXYZ quat (4), 27 joints (action order)
-  qvel.npy  (T, 33) float32: pelvis lin vel world (3), ang vel body (3), 27 joint vel
+  qpos.npy  (T, 7 + NJ) float32: pelvis pos (3), WXYZ quat (4), NJ joints (action order)
+  qvel.npy  (T, 6 + NJ) float32: pelvis lin vel world (3), ang vel body (3), NJ joint vel
+  (NJ = 27, widths 34 and 33, for the Dollhouse G1)
   clips.json: per clip name, group, split, offset, frames, category and source ids
   manifest.json: corpus revision, checksums, rates, layout, split rule and totals
 
@@ -129,8 +130,8 @@ class MotionLibrary:
     qp, qv = self.qpos[row], self.qvel[row]
     if pad_zero_velocity:
       qv = torch.where(past[..., None], torch.zeros_like(qv), qv)
-    root_v, root_w, jd = qv[..., 0:3], qv[..., 3:6], qv[..., 6:33]
-    return torch.cat([qp[..., 0:7], root_v, root_w, qp[..., 7:34], jd], -1)
+    root_v, root_w, jd = qv[..., 0:3], qv[..., 3:6], qv[..., 6 : 6 + K.NJ]
+    return torch.cat([qp[..., 0:7], root_v, root_w, qp[..., 7 : 7 + K.NJ], jd], -1)
 
   def sample_start(self, bins: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     clip = self.bin_clip[bins]

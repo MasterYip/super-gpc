@@ -28,12 +28,12 @@ from typing import TYPE_CHECKING
 import torch
 from mjlab.managers.event_manager import EventTermCfg, RecomputeLevel
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 
 if TYPE_CHECKING:
   from mjlab.envs import ManagerBasedRlEnv
 
-NJ = G1.NUM_ACTIONS
+NJ = ROBOT.NUM_ACTIONS
 CONTEXT_DIM = 1 + 1 + 3 + 4 * NJ
 # Context slices: friction | added mass | COM offset | bias | strength | gain | armature
 RANGES = dict(
@@ -111,12 +111,12 @@ class PhysicsRandomization:
 
   def _resolve(self) -> None:
     robot, sim = self.robot, self.env.sim
-    geom_local, _ = robot.find_geoms(G1.FOOT_GEOMS)
+    geom_local, _ = robot.find_geoms(ROBOT.FOOT_GEOMS)
     self.foot_geoms = robot.indexing.geom_ids[torch.tensor(geom_local, device=self.env.device)]
-    self.torso = int(robot.indexing.body_ids[robot.find_bodies("^torso_link$")[0][0]])
+    self.torso = int(robot.indexing.body_ids[robot.find_bodies(f"^{ROBOT.TORSO_BODY}$")[0][0]])
     tree = list(robot.joint_names)
     self.action_to_tree = torch.tensor(
-      [tree.index(n) for n in G1.ACTION_JOINT_NAMES], device=self.env.device
+      [tree.index(n) for n in ROBOT.ACTION_JOINT_NAMES], device=self.env.device
     )
     self.ctrl = robot.indexing.ctrl_ids  # actuator configs are in action order
     self.dof = robot.indexing.joint_v_adr[self.action_to_tree]

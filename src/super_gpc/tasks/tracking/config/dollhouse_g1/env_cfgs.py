@@ -5,7 +5,7 @@ from __future__ import annotations
 from mjlab.envs import ManagerBasedRlEnvCfg
 from mjlab.envs.mdp.actions import JointPositionActionCfg
 
-from super_gpc.asset_zoo.robots.dollhouse_g1 import dollhouse_g1_constants as G1
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.tracking_env_cfg import make_tracking_env_cfg
 
 
@@ -21,8 +21,8 @@ def dollhouse_g1_tracking_env_cfg(
   """
   perturb = (not play) if reset_perturbation is None else reset_perturbation
   cfg = make_tracking_env_cfg(num_envs, nominal_physics=play, reset_perturbation=perturb)
-  cfg.scene.entities = {"robot": G1.get_dollhouse_g1_robot_cfg()}
+  cfg.scene.entities = {"robot": ROBOT.entity_cfg()}
   action = cfg.actions["joint_pos"]
   assert isinstance(action, JointPositionActionCfg)
-  action.scale = {f"^{n}$": s for n, s in G1.ACTION_SCALE.items()}
+  action.scale = {f"^{n}$": s for n, s in ROBOT.ACTION_SCALE.items()}
   return cfg

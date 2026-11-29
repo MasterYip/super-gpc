@@ -11,18 +11,20 @@ from collections.abc import Sequence
 
 import torch
 
+from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp import kinematics as K
 
-# Widths of the 27-joint policy interface.
+# Widths of the NJ-joint policy interface (RobotSpec; 27 joints, 87-scalar frame
+# for the Dollhouse G1).
 ACTION_DIM = K.NJ
-OBS_DIM = 87
-PREV_ACTION = slice(60, 87)  # previous normalized action channels of a frame
+OBS_DIM = ROBOT.OBS_DIM
+PREV_ACTION = ROBOT.PREV_ACTION  # previous normalized action channels of a frame
 HISTORY = 10
 HISTORY_DIM = HISTORY * OBS_DIM
 FUTURE = 10
-ENCODER_FRAME_DIM = 69
+ENCODER_FRAME_DIM = ROBOT.ENCODER_FRAME_DIM
 ENCODER_DIM = FUTURE * ENCODER_FRAME_DIM
-LOCAL_STATE_DIM = 64
+LOCAL_STATE_DIM = ROBOT.LOCAL_STATE_DIM
 
 DEFAULT_REFERENCE_OFFSETS = tuple(range(0, 46, 5))
 
@@ -91,7 +93,7 @@ def actor_observation(
   gravity = K.quat_rotate_inv(
     quat, torch.tensor([0.0, 0.0, -1.0], device=state.device).expand_as(state[..., :3])
   )
-  q, v = state[..., 13:40] + encoder_bias - default_q, state[..., 40:67]
+  q, v = state[..., K.Q] + encoder_bias - default_q, state[..., K.QD]
   return torch.cat(
     (
       q,
@@ -118,7 +120,7 @@ def local_state(state: torch.Tensor) -> torch.Tensor:
       K.quat_rotate_inv(quat, down),
       K.quat_rotate_inv(quat, state[..., 7:10]),
       state[..., 10:13],
-      state[..., 13:67],
+      state[..., K.JOINT_STATE],
     ),
     -1,
   )
@@ -160,7 +162,7 @@ def encoder_features(
   rot6 = rot6.reshape(*rel.shape[:-1], 6)
   lin = (fut.lin_vel[..., None, :] @ Mt)[..., 0, :]
   ang = (fut.ang_vel[..., None, :] @ Mt)[..., 0, :]
-  frames = torch.cat((rel, rot6, lin, ang, ref_future[..., 13:67]), -1)
+  frames = torch.cat((rel, rot6, lin, ang, ref_future[..., K.JOINT_STATE]), -1)
   return frames.reshape(*frames.shape[:-2], ENCODER_DIM)
 
 
