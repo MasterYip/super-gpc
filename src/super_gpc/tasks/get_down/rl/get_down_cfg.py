@@ -51,7 +51,7 @@ class GetDownCfg(RlftCfg):
   pelvis_stand: float = ROBOT.STANDING_PELVIS_HEIGHT  # 0.78: frozen-prior standing pelvis (m)
   # --- Choice: AMP style reward -------------------------------------------------
   amp_weight: float = 1.0
-  reference_clips: tuple[str, ...] = REFERENCE_CLIPS
+  reference_clips: tuple[str, ...] = ROBOT.GETDOWN_REFERENCE_CLIPS or REFERENCE_CLIPS
   reference_tail_s: float = 1.5  # dropped before each clip leaves lying on its back
   disc_hidden: tuple[int, ...] = (1024, 512)
   disc_lr: float = 1e-4

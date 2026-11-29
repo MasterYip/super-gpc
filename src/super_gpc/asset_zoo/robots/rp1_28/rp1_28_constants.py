@@ -211,6 +211,16 @@ FALLEN_PELVIS_HEIGHT = round(DH.FALLEN_PELVIS_HEIGHT * _SCALE, 3)  # 0.447
 # for >= 6.7 s (chest-up > 0.8 gate unchanged).
 LYING_TORSO_HEIGHT = 0.25
 LYING_PELVIS_HEIGHT = 0.20
+# get-down AMP references: the upstream set minus A428_M. Retargeted to the RP1, A428_M
+# rolls with the torso briefly back above 0.25 m (first on-back stretch 0.36 s at 0.28,
+# 6.1 s only from 0.30), so the reference crop (first stretch minus 1.5 s) rejects it;
+# the A429 / A430 pairs lie on their back for >= 6.7 s at 0.25.
+GETDOWN_REFERENCE_CLIPS = (
+  "spread_out_R_001__A429",
+  "spread_out_R_001__A429_M",
+  "spread_out_R_001__A430",
+  "spread_out_R_001__A430_M",
+)
 # Ankle-roll origin height below which a foot is in contact. The G1's 0.045 is
 # its 0.035 sole depth (foot capsule axis 0.025 + radius 0.01 below the origin)
 # plus 1 cm; the RP1 soles sit 0.045 below the origin (axis 0.035 + 0.01), so
@@ -324,6 +334,7 @@ RP1_28 = RobotSpec(
   FALLEN_PELVIS_HEIGHT=FALLEN_PELVIS_HEIGHT,
   LYING_TORSO_HEIGHT=LYING_TORSO_HEIGHT,
   LYING_PELVIS_HEIGHT=LYING_PELVIS_HEIGHT,
+  GETDOWN_REFERENCE_CLIPS=GETDOWN_REFERENCE_CLIPS,
   JOINT_FRICTIONLOSS=JOINT_FRICTIONLOSS,
 )
 

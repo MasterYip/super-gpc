@@ -81,6 +81,8 @@ class RobotSpec:
   # Frictionloss set on every action joint by ``get_spec`` (and the exported
   # embodiment); None keeps the MJCF's own values.
   JOINT_FRICTIONLOSS: float | None = None
+  # get-down AMP reference clip names; None = the upstream bones-floor set (get_down_cfg.REFERENCE_CLIPS)
+  GETDOWN_REFERENCE_CLIPS: tuple[str, ...] | None = None
 
   # --- derived widths -----------------------------------------------------------
   @property
