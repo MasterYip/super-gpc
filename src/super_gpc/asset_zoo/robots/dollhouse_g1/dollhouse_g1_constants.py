@@ -5,13 +5,15 @@ The canonical MJCF and meshes are resolved through the pinned
 BeyondMimic nominal body-joint PD gains, armatures, effort limits and action
 scales, provisional neck values and the knees-bent default pose. The joint-name
 mapping is explicit; no positional order is inherited from a source library.
+
+``DOLLHOUSE_G1`` collects everything task code needs into one ``RobotSpec``;
+the module-level names stay as the canonical definitions and aliases.
 """
 
 from __future__ import annotations
 
 import hashlib
 import math
-from dataclasses import dataclass
 from pathlib import Path
 
 import mujoco
@@ -19,6 +21,8 @@ from dollhouse_robots import get_robot
 from mjlab.actuator import BuiltinPositionActuatorCfg
 from mjlab.entity import EntityArticulationInfoCfg, EntityCfg
 from mjlab.utils.spec_config import CollisionCfg
+
+from super_gpc.asset_zoo.robots.spec import JointActuation, RobotSpec
 
 ROBOT_ID = "g1_body25_head2"
 ROBOTS_REVISION = "62aebbf1bb3f8b2518aceef45ed39e8b475744cb"
@@ -73,19 +77,6 @@ def _stiffness(armature: float) -> float:
 
 def _damping(armature: float) -> float:
   return 2.0 * DAMPING_RATIO * armature * NATURAL_FREQ
-
-
-@dataclass(frozen=True)
-class JointActuation:
-  kp: float
-  kd: float
-  effort_limit: float
-  armature: float
-
-  @property
-  def action_scale(self) -> float:
-    """BeyondMimic rule: 0.25 x nominal effort limit / nominal Kp."""
-    return 0.25 * self.effort_limit / self.kp
 
 
 _HIP_PITCH_YAW_WAIST_YAW = JointActuation(
@@ -148,7 +139,12 @@ DEFAULT_JOINT_POS.update(
 )
 
 # Body names used by the task.
+FREE_JOINT = "floating_base_joint"
+WAIST_JOINTS = ("waist_yaw_joint", "waist_roll_joint", "waist_pitch_joint")
+HEAD_JOINTS = ("head_pan_joint", "head_tilt_joint")
+HEAD_BODY = "head_tilt_link"
 PELVIS_BODY = "pelvis"
+TORSO_BODY = "torso_link"
 ANCHOR_BODY = "torso_link"
 TRACKED_BODIES: tuple[str, ...] = (
   "pelvis",
@@ -167,6 +163,7 @@ TRACKED_BODIES: tuple[str, ...] = (
   "right_elbow_link",
   "right_wrist_hand_link",
 )
+FOOT_BODIES = ("left_ankle_roll_link", "right_ankle_roll_link")
 FOOT_GEOMS = r"^(left|right)_foot[1-7]_collision$"
 NOMINAL_FOOT_FRICTION = 0.6  # MJLab G1 default; training randomizes it.
 
@@ -175,6 +172,32 @@ NOMINAL_FOOT_FRICTION = 0.6  # MJLab G1 default; training randomizes it.
 # and slide; see the spec's randomization section.
 FOOT_SOLREF_TIMECONST = 0.02
 FOOT_SOLREF_DAMPRATIO = 1.0
+
+# Get-down floor-impact and AMP bodies.
+TORSO_CONTACT_BODIES = ("torso_link",)
+WRIST_CONTACT_BODIES = (
+  "left_wrist_roll_link",
+  "left_wrist_hand_link",
+  "right_wrist_roll_link",
+  "right_wrist_hand_link",
+)
+GET_DOWN_AMP_BODIES = (
+  "torso_link",
+  "head_tilt_link",
+  "left_wrist_hand_link",
+  "right_wrist_hand_link",
+  "left_ankle_roll_link",
+  "right_ankle_roll_link",
+)
+
+# Robot-specific heights (m).
+FOOT_CONTACT_Z = 0.045  # ankle-roll link origin (not sole or COM)
+INIT_POS = (0.0, 0.0, 0.76)  # training reset root position
+STANDING_PELVIS_HEIGHT = 0.78  # frozen-prior standing pelvis height
+UPRIGHT_PELVIS_HEIGHT = 0.70  # quiet standing poses for the standing check
+FALLEN_PELVIS_HEIGHT = 0.45
+LYING_TORSO_HEIGHT = 0.2
+LYING_PELVIS_HEIGHT = 0.10  # reference lying pelvis height
 
 
 def mjcf_path() -> Path:
@@ -228,7 +251,7 @@ FULL_COLLISION = CollisionCfg(
 )
 
 INIT_STATE = EntityCfg.InitialStateCfg(
-  pos=(0.0, 0.0, 0.76),
+  pos=INIT_POS,
   joint_pos=dict(DEFAULT_JOINT_POS),
   joint_vel={".*": 0.0},
 )
@@ -247,3 +270,51 @@ def get_dollhouse_g1_robot_cfg() -> EntityCfg:
 
 
 assert math.isclose(ACTION_SCALE["head_pan_joint"], 0.1)
+
+DOLLHOUSE_G1 = RobotSpec(
+  ROBOT_ID=ROBOT_ID,
+  mjcf_path=mjcf_path,
+  MJCF_SHA256=MJCF_SHA256,
+  ROBOTS_REVISION=ROBOTS_REVISION,
+  entity_cfg=get_dollhouse_g1_robot_cfg,
+  ACTION_JOINT_NAMES=ACTION_JOINT_NAMES,
+  ACTUATION=ACTUATION,
+  ACTION_SCALE=ACTION_SCALE,
+  DEFAULT_JOINT_POS=DEFAULT_JOINT_POS,
+  INIT_POS=INIT_POS,
+  FREE_JOINT=FREE_JOINT,
+  WAIST_JOINTS=WAIST_JOINTS,
+  PELVIS_BODY=PELVIS_BODY,
+  TORSO_BODY=TORSO_BODY,
+  ANCHOR_BODY=ANCHOR_BODY,
+  TRACKED_BODIES=TRACKED_BODIES,
+  FOOT_BODIES=FOOT_BODIES,
+  FOOT_GEOMS=FOOT_GEOMS,
+  NOMINAL_FOOT_FRICTION=NOMINAL_FOOT_FRICTION,
+  FOOT_SOLREF_TIMECONST=FOOT_SOLREF_TIMECONST,
+  FOOT_SOLREF_DAMPRATIO=FOOT_SOLREF_DAMPRATIO,
+  TORSO_CONTACT_BODIES=TORSO_CONTACT_BODIES,
+  WRIST_CONTACT_BODIES=WRIST_CONTACT_BODIES,
+  GET_DOWN_AMP_BODIES=GET_DOWN_AMP_BODIES,
+  HAS_HEAD=True,
+  HEAD_JOINTS=HEAD_JOINTS,
+  HEAD_BODY=HEAD_BODY,
+  FOOT_CONTACT_Z=FOOT_CONTACT_Z,
+  STANDING_PELVIS_HEIGHT=STANDING_PELVIS_HEIGHT,
+  UPRIGHT_PELVIS_HEIGHT=UPRIGHT_PELVIS_HEIGHT,
+  FALLEN_PELVIS_HEIGHT=FALLEN_PELVIS_HEIGHT,
+  LYING_TORSO_HEIGHT=LYING_TORSO_HEIGHT,
+  LYING_PELVIS_HEIGHT=LYING_PELVIS_HEIGHT,
+)
+
+# The literals this robot's code used before the spec existed.
+_R = DOLLHOUSE_G1
+assert (_R.NJ, _R.STATE_DIM, _R.OBS_DIM, _R.ENCODER_FRAME_DIM) == (27, 67, 87, 69)
+assert (_R.LOCAL_STATE_DIM, _R.INCREMENT_DIM, _R.STATE_ERROR_DIM) == (64, 33, 66)
+assert (_R.QPOS_DIM, _R.QVEL_DIM) == (34, 33)
+assert (_R.Q, _R.QD, _R.JOINT_STATE) == (slice(13, 40), slice(40, 67), slice(13, 67))
+assert _R.PREV_ACTION == slice(60, 87)
+assert _R.NECK == slice(25, 27) and _R.WAIST_YAW == 12
+assert (_R.tracked_index(_R.PELVIS_BODY), _R.tracked_index(_R.ANCHOR_BODY)) == (0, 1)
+assert tuple(_R.tracked_index(b) for b in _R.FOOT_BODIES) == (5, 8)
+del _R
