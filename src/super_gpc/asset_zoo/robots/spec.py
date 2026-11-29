@@ -49,8 +49,10 @@ class RobotSpec:
   DEFAULT_JOINT_POS: Mapping[str, float]
   INIT_POS: tuple[float, float, float]  # training reset root position
   FREE_JOINT: str
-  # Waist yaw, roll and pitch, consecutive in action order (steering gaze).
-  WAIST_JOINTS: tuple[str, str, str]
+  # The waist joints in action order (yaw, roll, pitch for the G1s; roll, yaw
+  # for the RP1) and the waist yaw joint among them.
+  WAIST_JOINTS: tuple[str, ...]
+  WAIST_YAW_JOINT: str
   # --- bodies and geoms ----------------------------------------------------------
   PELVIS_BODY: str
   TORSO_BODY: str  # COM randomization, viewer, get-down torso
@@ -162,11 +164,29 @@ class RobotSpec:
 
   @property
   def WAIST_YAW(self) -> int:
+    """Waist yaw joint in canonical action order."""
+    assert self.WAIST_YAW_JOINT in self.WAIST_JOINTS
+    return self.joint_index(self.WAIST_YAW_JOINT)
+
+  @property
+  def WAIST_YAW_ROLL_PITCH(self) -> slice:
+    """Waist yaw, roll and pitch, consecutive in action order (the neck solve).
+
+    Only robots with a head need it; a waist without that chain (the RP1's
+    roll, yaw) raises."""
     start = self.joint_index(self.WAIST_JOINTS[0])
-    assert self.ACTION_JOINT_NAMES[start : start + 3] == self.WAIST_JOINTS, (
-      "waist yaw, roll, pitch must be consecutive in action order"
-    )
-    return start
+    out = slice(start, start + 3)
+    names = self.ACTION_JOINT_NAMES[out]
+    if (
+      len(self.WAIST_JOINTS) != 3
+      or names != self.WAIST_JOINTS
+      or names[0] != self.WAIST_YAW_JOINT
+      or not (names[1].endswith("roll_joint") and names[2].endswith("pitch_joint"))
+    ):
+      raise NotImplementedError(
+        f"{self.ROBOT_ID} waist {self.WAIST_JOINTS} is not yaw, roll, pitch consecutive"
+      )
+    return out
 
   def verify_asset(self) -> str:
     digest = hashlib.sha256(self.mjcf_path().read_bytes()).hexdigest()

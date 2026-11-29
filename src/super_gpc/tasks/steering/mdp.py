@@ -37,7 +37,10 @@ HAS_GAZE = ROBOT.HAS_HEAD
 # Head pan, head tilt in canonical action order (25:27 for the Dollhouse G1);
 # None without a head.
 NECK = ROBOT.NECK if HAS_GAZE else None
-WAIST_YAW = ROBOT.WAIST_YAW  # waist yaw, roll, pitch follow in action order (12)
+WAIST_YAW = ROBOT.WAIST_YAW  # waist yaw in action order (12 for the Dollhouse G1)
+# Waist yaw, roll, pitch (consecutive, 12:15) for the neck solve; head robots
+# only, so a waist without that chain (the RP1's roll, yaw) never needs it.
+WAIST_YAW_ROLL_PITCH = ROBOT.WAIST_YAW_ROLL_PITCH if HAS_GAZE else None
 MOTION_COMMAND_DIM = 4  # velocity (2), facing (cos, sin)
 GAZE_COMMAND_DIM = 3  # gaze direction (cos, sin), pitch
 COMMAND_DIM = MOTION_COMMAND_DIM + (GAZE_COMMAND_DIM if HAS_GAZE else 0)  # 7 with a head
@@ -70,7 +73,7 @@ def neck_targets(state: torch.Tensor, command: torch.Tensor, pan_max: float, til
   g = yaw_wxyz(quat) + torch.atan2(command[:, 5], command[:, 4])
   p = command[:, 6]
   d = K.quat_rotate_inv(quat, torch.stack((p.cos() * g.cos(), p.cos() * g.sin(), p.sin()), -1))
-  q = state[:, K.Q.start + WAIST_YAW : K.Q.start + WAIST_YAW + 3]
+  q = state[:, K.Q.start + WAIST_YAW_ROLL_PITCH.start : K.Q.start + WAIST_YAW_ROLL_PITCH.stop]
   x, y, z = d.unbind(-1)
   c, s = q[:, 0].cos(), q[:, 0].sin()
   x, y = c * x + s * y, -s * x + c * y

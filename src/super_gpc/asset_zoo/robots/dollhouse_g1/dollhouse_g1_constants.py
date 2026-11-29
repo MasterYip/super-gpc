@@ -284,6 +284,7 @@ DOLLHOUSE_G1 = RobotSpec(
   INIT_POS=INIT_POS,
   FREE_JOINT=FREE_JOINT,
   WAIST_JOINTS=WAIST_JOINTS,
+  WAIST_YAW_JOINT=WAIST_JOINTS[0],
   PELVIS_BODY=PELVIS_BODY,
   TORSO_BODY=TORSO_BODY,
   ANCHOR_BODY=ANCHOR_BODY,
@@ -315,6 +316,7 @@ assert (_R.QPOS_DIM, _R.QVEL_DIM) == (34, 33)
 assert (_R.Q, _R.QD, _R.JOINT_STATE) == (slice(13, 40), slice(40, 67), slice(13, 67))
 assert _R.PREV_ACTION == slice(60, 87)
 assert _R.NECK == slice(25, 27) and _R.WAIST_YAW == 12
+assert _R.WAIST_YAW_ROLL_PITCH == slice(12, 15)
 assert (_R.tracked_index(_R.PELVIS_BODY), _R.tracked_index(_R.ANCHOR_BODY)) == (0, 1)
 assert tuple(_R.tracked_index(b) for b in _R.FOOT_BODIES) == (5, 8)
 del _R

@@ -235,6 +235,7 @@ UNITREE_G1_29 = RobotSpec(
   INIT_POS=INIT_POS,
   FREE_JOINT=FREE_JOINT,
   WAIST_JOINTS=WAIST_JOINTS,
+  WAIST_YAW_JOINT=WAIST_JOINTS[0],
   PELVIS_BODY=PELVIS_BODY,
   TORSO_BODY=TORSO_BODY,
   ANCHOR_BODY=ANCHOR_BODY,
@@ -262,7 +263,7 @@ _R = UNITREE_G1_29
 assert (_R.NJ, _R.STATE_DIM, _R.OBS_DIM, _R.ENCODER_FRAME_DIM) == (29, 71, 93, 73)
 assert (_R.LOCAL_STATE_DIM, _R.INCREMENT_DIM, _R.STATE_ERROR_DIM) == (68, 35, 70)
 assert (_R.QPOS_DIM, _R.QVEL_DIM) == (36, 35)
-assert _R.WAIST_YAW == 12
+assert _R.WAIST_YAW == 12 and _R.WAIST_YAW_ROLL_PITCH == slice(12, 15)
 assert (_R.tracked_index(_R.PELVIS_BODY), _R.tracked_index(_R.ANCHOR_BODY)) == (0, 1)
 assert tuple(_R.tracked_index(b) for b in _R.FOOT_BODIES) == (4, 7)
 del _R
