@@ -31,6 +31,7 @@ STATE_DIM = ROBOT.STATE_DIM
 NJ = ROBOT.NJ
 Q = ROBOT.Q  # joint positions in the generalized state
 QD = ROBOT.QD  # joint velocities in the generalized state
+_Q_SLICE, _QD_SLICE = Q, QD  # module-level aliases; Kinematics.forward has a local list named Q
 JOINT_STATE = ROBOT.JOINT_STATE  # joint positions and velocities
 
 
@@ -190,7 +191,7 @@ class Kinematics(torch.nn.Module):
 
   def forward(self, state: torch.Tensor, velocities: bool = True) -> BodyStates:
     pos0, quat0 = state[..., 0:3], normalize(state[..., 3:7])
-    q, qd = state[..., Q], state[..., QD]
+    q, qd = state[..., _Q_SLICE], state[..., _QD_SLICE]
     P: list[torch.Tensor] = []
     Q: list[torch.Tensor] = []
     V: list[torch.Tensor] = []
