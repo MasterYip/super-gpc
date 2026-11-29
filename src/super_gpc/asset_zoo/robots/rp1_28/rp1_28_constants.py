@@ -202,8 +202,15 @@ STANDING_PELVIS_HEIGHT = 0.775
 _SCALE = STANDING_PELVIS_HEIGHT / DH.STANDING_PELVIS_HEIGHT
 UPRIGHT_PELVIS_HEIGHT = round(DH.UPRIGHT_PELVIS_HEIGHT * _SCALE, 3)  # 0.696
 FALLEN_PELVIS_HEIGHT = round(DH.FALLEN_PELVIS_HEIGHT * _SCALE, 3)  # 0.447
-LYING_TORSO_HEIGHT = round(DH.LYING_TORSO_HEIGHT * _SCALE, 3)  # 0.199
-LYING_PELVIS_HEIGHT = round(DH.LYING_PELVIS_HEIGHT * _SCALE, 3)  # 0.099
+# Lying heights from the RP1 get-down reference clips (spread_out_R_001 A428-A430 and
+# mirrors, R2R-retargeted): lying flat (torso chest-up > 0.95) the waist_yaw_link
+# origin sits at 0.149-0.169 m (median per clip, p90 <= 0.189) and base_link at
+# 0.19-0.21 m; base_link is above the torso origin because its origin is offset up.
+# The scaled G1 values (0.199 / 0.099) gave A428 a 0.04 s on-back stretch and a
+# pelvis target the robot cannot reach. With 0.25 every reference lies on its back
+# for >= 6.7 s (chest-up > 0.8 gate unchanged).
+LYING_TORSO_HEIGHT = 0.25
+LYING_PELVIS_HEIGHT = 0.20
 # Ankle-roll origin height below which a foot is in contact. The G1's 0.045 is
 # its 0.035 sole depth (foot capsule axis 0.025 + radius 0.01 below the origin)
 # plus 1 cm; the RP1 soles sit 0.045 below the origin (axis 0.035 + 0.01), so
