@@ -12,19 +12,23 @@ the forward-kinematics objects and the tracking / steering / get-down env
 configs (no simulation, CPU only) and checks that every name resolves to the
 indices the code used before. Prints OK on success.
 
-Other robots (``--robot`` sets ``SGPC_ROBOT``; Unitree G1 29-DoF, headless):
+Headless robots (``--robot`` sets ``SGPC_ROBOT``): Unitree G1 29-DoF
+(``unitree_g1_29``) and RoboParty RP1 28-DoF (``rp1_28``, MJCF from
+``$SGPC_RP1_MJCF`` or its documented default):
 
-  uv run python tools/predactor/check_robotspec.py --robot unitree_g1_29          # widths
-  uv run python tools/predactor/check_robotspec.py --robot unitree_g1_29 --mjcf   # plus MJCF
+  uv run python tools/predactor/check_robotspec.py --robot rp1_28          # widths
+  uv run python tools/predactor/check_robotspec.py --robot rp1_28 --mjcf   # plus MJCF
 
-checks the derived widths, the headless steering / get-down widths and the
-headless Miniverse controller; ``--mjcf`` loads the installed MJLab g1.xml,
-checks the 29 joints resolve in action order with kinematics-compatible
-hinges, every named body and the foot geoms exist, builds the forward
-kinematics, the three env configs and the exported embodiment (generated
-actuators). ``--motions <dir>`` (any robot) loads a prepared motion directory
-and checks the qpos / qvel widths and the first frame's FK (pelvis 0.5-1.0 m,
-both feet below 0.15 m).
+checks the derived widths, the actuation groups and action scales, the waist
+indices, the headless steering / get-down widths and the headless Miniverse
+controller; ``--mjcf`` loads the pinned MJCF, checks the joints resolve in
+action order with kinematics-compatible hinges, the MJCF actuators (none for
+the G1; the RP1's torque motors, which ``get_spec`` strips), every named body
+and the foot geoms exist, compares the torch forward kinematics with MuJoCo
+at random poses, prints the default-pose heights, builds the three env
+configs and the exported embodiment (generated actuators). ``--motions <dir>``
+(any robot) loads a prepared motion directory and checks the qpos / qvel
+widths and the first frame's FK (pelvis 0.5-1.0 m, both feet below 0.15 m).
 """
 
 from __future__ import annotations
@@ -264,28 +268,66 @@ def check_mjcf() -> None:
   print("  tracking / steering / get-down env configs build")
 
 
-# --- Unitree G1 29-DoF (headless) ---------------------------------------------
-G1_29_WIDTHS = dict(
-  NJ=29, STATE_DIM=71, OBS_DIM=93, ENCODER_FRAME_DIM=73, LOCAL_STATE_DIM=68,
-  INCREMENT_DIM=35, STATE_ERROR_DIM=70, QPOS_DIM=36, QVEL_DIM=35,
-)
+# --- headless robots: Unitree G1 29-DoF, RoboParty RP1 28-DoF ------------------
+HEADLESS = {
+  "unitree_g1_29": dict(
+    widths=dict(
+      NJ=29, STATE_DIM=71, OBS_DIM=93, ENCODER_FRAME_DIM=73, LOCAL_STATE_DIM=68,
+      INCREMENT_DIM=35, STATE_ERROR_DIM=70, QPOS_DIM=36, QVEL_DIM=35,
+    ),
+    Q=slice(13, 42), QD=slice(42, 71), PREV_ACTION=slice(64, 93), WAIST_YAW=12,
+    waist_yaw_roll_pitch=slice(12, 15),
+    # joint -> (effort, armature) spot checks
+    actuation={"left_wrist_pitch_joint": (5.0, 0.00425)},
+    root="pelvis", torso="torso_link", amp=(86, 172),
+    motors=0, bodies=30, foot_geoms=14, init_pos=(0.0, 0.0, 0.76), frictionloss=None,
+  ),
+  "rp1_28": dict(
+    widths=dict(
+      NJ=28, STATE_DIM=69, OBS_DIM=90, ENCODER_FRAME_DIM=71, LOCAL_STATE_DIM=66,
+      INCREMENT_DIM=34, STATE_ERROR_DIM=68, QPOS_DIM=35, QVEL_DIM=34,
+    ),
+    Q=slice(13, 41), QD=slice(41, 69), PREV_ACTION=slice(62, 90), WAIST_YAW=13,
+    waist_yaw_roll_pitch=None,  # roll, yaw: no neck chain
+    actuation={
+      "waist_roll_joint": (140.0, 0.0290856),
+      "left_hip_yaw_joint": (55.0, 0.00884),
+      "right_ankle_roll_joint": (64.0, 0.006266268),
+      "left_wrist_pitch_joint": (32.0, 0.00313313),
+    },
+    root="base_link", torso="waist_yaw_link", amp=(84, 168),
+    motors=28, bodies=29, foot_geoms=14, init_pos=(0.0, 0.0, 0.78), frictionloss=0.1,
+  ),
+}
 
 
-def check_constants_g1_29() -> None:
+def check_constants_headless(key: str) -> None:
   import numpy as np
   import torch
 
-  from super_gpc.asset_zoo.robots import ROBOT
-  from super_gpc.asset_zoo.robots.unitree_g1_29 import unitree_g1_29_constants as G
+  from super_gpc.asset_zoo.robots import ROBOT, load_robot
 
+  exp = HEADLESS[key]
+  nj, state_dim, obs_dim = (exp["widths"][k] for k in ("NJ", "STATE_DIM", "OBS_DIM"))
   print(f"robot {ROBOT.ROBOT_ID}")
-  check("ROBOT is UNITREE_G1_29", ROBOT is G.UNITREE_G1_29, True)
-  for name, want in G1_29_WIDTHS.items():
+  check(f"ROBOT is {key}", ROBOT is load_robot(key), True)
+  for name, want in exp["widths"].items():
     check(f"ROBOT.{name}", getattr(ROBOT, name), want)
-  check("ROBOT.Q / QD", (ROBOT.Q, ROBOT.QD), (slice(13, 42), slice(42, 71)))
-  check("ROBOT.PREV_ACTION", ROBOT.PREV_ACTION, slice(64, 93))
-  check("ROBOT.WAIST_YAW", ROBOT.WAIST_YAW, 12)
+  check("ROBOT.Q / QD", (ROBOT.Q, ROBOT.QD), (exp["Q"], exp["QD"]))
+  check("ROBOT.PREV_ACTION", ROBOT.PREV_ACTION, exp["PREV_ACTION"])
+  check("ROBOT.WAIST_YAW", ROBOT.WAIST_YAW, exp["WAIST_YAW"])
+  check("waist yaw joint", ROBOT.ACTION_JOINT_NAMES[ROBOT.WAIST_YAW], "waist_yaw_joint")
+  try:
+    yrp = ROBOT.WAIST_YAW_ROLL_PITCH
+  except NotImplementedError:
+    yrp = None
+  check("ROBOT.WAIST_YAW_ROLL_PITCH", yrp, exp["waist_yaw_roll_pitch"])
   check("ROBOT.HAS_HEAD / HEAD_BODY", (ROBOT.HAS_HEAD, ROBOT.HEAD_BODY), (False, None))
+  check("ROBOT.JOINT_FRICTIONLOSS", ROBOT.JOINT_FRICTIONLOSS, exp["frictionloss"])
+  check("ROBOT.INIT_POS", ROBOT.INIT_POS, exp["init_pos"])
+  check("ACTUATION / ACTION_SCALE / DEFAULT_JOINT_POS keys",
+        (tuple(ROBOT.ACTUATION), tuple(ROBOT.ACTION_SCALE), tuple(ROBOT.DEFAULT_JOINT_POS)),
+        (ROBOT.ACTION_JOINT_NAMES,) * 3)
   scales = {}
   for n in ROBOT.ACTION_JOINT_NAMES:
     a = ROBOT.ACTUATION[n]
@@ -293,13 +335,20 @@ def check_constants_g1_29() -> None:
   for (kp, kd, effort, arm), names in scales.items():
     print(f"  kp {kp} kd {kd} effort {effort} armature {arm} "
           f"scale {0.25 * effort / kp:.4f}: {len(names)} joints, e.g. {names[0]}")
-  wrist = ROBOT.ACTUATION["left_wrist_pitch_joint"]
-  check("wrist pitch effort / armature", (wrist.effort_limit, wrist.armature), (5.0, 0.00425))
+  for joint, want in exp["actuation"].items():
+    a = ROBOT.ACTUATION[joint]
+    check(f"{joint} effort / armature", (a.effort_limit, a.armature), want)
+    check(f"{joint} action scale = 0.25 effort / kp",
+          math.isclose(ROBOT.ACTION_SCALE[joint], 0.25 * a.effort_limit / a.kp), True)
+  print("  thresholds: " + ", ".join(f"{k} {getattr(ROBOT, k)}" for k in (
+    "FOOT_CONTACT_Z", "STANDING_PELVIS_HEIGHT", "UPRIGHT_PELVIS_HEIGHT", "FALLEN_PELVIS_HEIGHT",
+    "LYING_TORSO_HEIGHT", "LYING_PELVIS_HEIGHT")))
 
   from super_gpc.tasks.tracking.mdp import observations as O
   from super_gpc.tasks.tracking.mdp import rewards as R
 
-  check("O.OBS_DIM / ENCODER_FRAME_DIM", (O.OBS_DIM, O.ENCODER_FRAME_DIM), (93, 73))
+  check("O.OBS_DIM / ENCODER_FRAME_DIM", (O.OBS_DIM, O.ENCODER_FRAME_DIM),
+        (obs_dim, exp["widths"]["ENCODER_FRAME_DIM"]))
   check("R.ANCHOR / R.FEET", (R.ANCHOR, R.FEET), (1, (4, 7)))
 
   from super_gpc.tasks.steering import mdp as SM
@@ -308,9 +357,12 @@ def check_constants_g1_29() -> None:
 
   cfg = ColaCfg()
   check("steering HAS_GAZE / NECK", (SM.HAS_GAZE, SM.NECK), (False, None))
+  check("steering WAIST_YAW / WAIST_YAW_ROLL_PITCH", (SM.WAIST_YAW, SM.WAIST_YAW_ROLL_PITCH),
+        (exp["WAIST_YAW"], None))
   check("ColaCfg.command_dim / mdp.COMMAND_DIM", (cfg.command_dim, SM.COMMAND_DIM), (4, 4))
   check("cola_env PRIVILEGED_DIM", cola_env.PRIVILEGED_DIM, 6)
-  check("cola_env GAZE_BODIES", cola_env.GAZE_BODIES, ("torso_link", *ROBOT.FOOT_BODIES))
+  check("cola_env GAZE_BODIES", cola_env.GAZE_BODIES, (exp["torso"], *ROBOT.FOOT_BODIES))
+  check("cola_env ARM_JOINTS", len(cola_env.ARM_JOINTS), 14)
   commands = SM.SteeringCommands(8, "cpu", cfg, 0)
   yaw = torch.zeros(8)
   commands.sample(torch.arange(8), yaw, reset=True)
@@ -333,30 +385,34 @@ def check_constants_g1_29() -> None:
   from super_gpc.tasks.get_down import mdp as GM
   from super_gpc.tasks.get_down.rl.get_down_env import PRIVILEGED_DIM
 
-  check("get_down BODIES", GM.BODIES, ("pelvis", "torso_link"))
+  check("get_down BODIES", GM.BODIES, (exp["root"], exp["torso"]))
   check("get_down PELVIS/TORSO/HEAD", (GM.PELVIS, GM.TORSO, GM.HEAD), (0, 1, 1))
   check("get_down PRIVILEGED_DIM", PRIVILEGED_DIM, 9)
-  check("get_down AMP_FRAME_DIM / AMP_DIM", (GM.AMP_FRAME_DIM, GM.AMP_DIM), (86, 172))
+  check("get_down AMP_FRAME_DIM / AMP_DIM", (GM.AMP_FRAME_DIM, GM.AMP_DIM), exp["amp"])
 
   from super_gpc.tasks.steering.rl import cola_export as CX
   from super_gpc.tasks.tracking.rl import export as E
 
-  check("export INPUTS[0]", E.INPUTS[0], ("robot_state", "float32", [1, 71]))
+  check("export INPUTS[0]", E.INPUTS[0], ("robot_state", "float32", [1, state_dim]))
+  check("export.FREE_JOINT", E.FREE_JOINT, ROBOT.FREE_JOINT)
   check("cola_export command input", CX.INPUTS[-1], ("command", "float32", [1, 4]))
+  check("cola initial_state root_position", CX.initial_state()["root_position"],
+        list(exp["init_pos"]))
 
   # The headless Miniverse joystick controller (constants as build_bundle prepends them).
   rel = "steering/rl/miniverse_cola_policy.py"
   scope = dict(
-    np=np, ControllerInitialState=dict, StepResult=dict, NJ=29, STATE_DIM=71,
-    ROOT_BODY="pelvis", JOINT_NAMES=list(ROBOT.ACTION_JOINT_NAMES),
-    WAIST_YAW_JOINT="waist_yaw_joint", HEAD_PAN_JOINT=None, COMMAND_DIM=4, GAZE=None,
-    SPEED_MAX=1.5, OBS_DIM=93, ACTION_DIM=29, HISTORY=10, NUM_TOKENS=4,
+    np=np, ControllerInitialState=dict, StepResult=dict, NJ=nj, STATE_DIM=state_dim,
+    ROOT_BODY=ROBOT.PELVIS_BODY, JOINT_NAMES=list(ROBOT.ACTION_JOINT_NAMES),
+    WAIST_YAW_JOINT=ROBOT.WAIST_YAW_JOINT, HEAD_PAN_JOINT=None, COMMAND_DIM=4, GAZE=None,
+    SPEED_MAX=1.5, OBS_DIM=obs_dim, ACTION_DIM=nj, HISTORY=10, NUM_TOKENS=4,
   )
   root = Path(E.__file__).parents[2]
   exec(compile((root / rel).read_text(), rel, "exec"), scope)
+  check("Miniverse WAIST_YAW", scope["WAIST_YAW"], exp["WAIST_YAW"])
   ctrl = scope["Policy"]()
   ctrl.initialize(type("Ctx", (), dict(models={"policy": None}))())
-  state = np.zeros((1, 71), dtype=np.float32)
+  state = np.zeros((1, state_dim), dtype=np.float32)
   state[0, 3] = 1.0
   cmd, _ = ctrl.command({"movement": [0.0, 0.5], "facing": [0.3]}, state, True)
   check("headless controller command", (cmd.shape, scope["HEAD_PAN"]), ((1, 4), None))
@@ -378,61 +434,121 @@ def _named_bodies(robot) -> tuple:
   )
 
 
-def check_mjcf_g1_29() -> None:
+def check_mjcf_headless(key: str) -> None:
+  import importlib
   import tempfile
 
   import mujoco
   import numpy as np
   import torch
 
-  from super_gpc.asset_zoo.robots import ROBOT
+  from super_gpc.asset_zoo.robots import ROBOT, ROBOTS
   from super_gpc.tasks.get_down import mdp as GM
   from super_gpc.tasks.steering.rl.cola_env import GAZE_BODIES
   from super_gpc.tasks.tracking.mdp import rewards as R
   from super_gpc.tasks.tracking.mdp.kinematics import Kinematics
 
+  exp = HEADLESS[key]
   print(f"MJCF {ROBOT.mjcf_path()}")
   check("verify_asset", ROBOT.verify_asset(), ROBOT.MJCF_SHA256)
   mj = mujoco.MjModel.from_xml_path(str(ROBOT.mjcf_path()))
   check("free joint", (mj.joint(0).name, int(mj.jnt_type[0])),
         (ROBOT.FREE_JOINT, int(mujoco.mjtJoint.mjJNT_FREE)))
+  check("root body", mj.body(int(mj.jnt_bodyid[0])).name, ROBOT.PELVIS_BODY)
   hinges = tuple(mj.joint(i).name for i in range(1, mj.njnt))
   check("MJCF hinges = action joints, in order", hinges, ROBOT.ACTION_JOINT_NAMES)
-  check("MJCF actuators (none; the exporter generates them)", mj.nu, 0)
+  check("MJCF actuators (the exporter generates position actuators)", mj.nu, exp["motors"])
+  if mj.nu:
+    check("MJCF actuators are torque motors on the action joints, in order",
+          [(mj.joint(int(mj.actuator_trnid[i, 0])).name, int(mj.actuator_biastype[i]))
+           for i in range(mj.nu)],
+          [(n, int(mujoco.mjtBias.mjBIAS_NONE)) for n in ROBOT.ACTION_JOINT_NAMES])
+  module = importlib.import_module(ROBOTS[key].split(":")[0])
+  stripped = module.get_spec().compile()  # the training entity's spec_fn (before MJLab)
+  check("get_spec strips the MJCF actuators", stripped.nu, 0)
+  if exp["frictionloss"] is not None:
+    check("get_spec hinge frictionloss", sorted(set(stripped.dof_frictionloss[6:].tolist())),
+          [exp["frictionloss"]])
   bad = []
   for b in range(1, mj.nbody):
     jn, j = int(mj.body_jntnum[b]), int(mj.body_jntadr[b])
     if int(mj.body_parentid[b]) == 0:
-      continue  # the pelvis carries the free joint
+      continue  # the root carries the free joint
     if jn != 1 or mj.jnt_type[j] != mujoco.mjtJoint.mjJNT_HINGE:
       bad.append(f"{mj.body(b).name}: {jn} joints")
     elif np.abs(mj.jnt_pos[j]).max() > 0 or mj.qpos0[mj.jnt_qposadr[j]] != 0:
       bad.append(f"{mj.body(b).name}: hinge off origin or nonzero qpos0")
   check("kinematics structure problems", bad, [])
-  check("body count without world", mj.nbody - 1, 30)
+  axes = {}
+  for i in range(1, mj.njnt):
+    axes.setdefault(tuple(round(float(x), 3) for x in mj.jnt_axis[i]), []).append(mj.joint(i).name)
+  print(f"  {len(axes)} distinct hinge axes (FK uses the MJCF axis): "
+        + "; ".join(f"{a} {v[0]}" for a, v in axes.items()))
+  check("body count without world", mj.nbody - 1, exp["bodies"])
   bodies = {mj.body(i).name for i in range(mj.nbody)}
   for label, group in _named_bodies(ROBOT):
     check(f"{label} in MJCF (missing)", [b for b in group if b not in bodies], [])
   foot = [i for i in range(mj.ngeom) if re.match(ROBOT.FOOT_GEOMS, mj.geom(i).name)]
-  check("FOOT_GEOMS matches", len(foot), 14)
+  check("FOOT_GEOMS matches", len(foot), exp["foot_geoms"])
   check("foot geoms on FOOT_BODIES",
         sorted({mj.body(int(mj.geom_bodyid[i])).name for i in foot}), sorted(ROBOT.FOOT_BODIES))
+  check("only foot geoms match FOOT_GEOMS",
+        all("foot" in mj.geom(i).name for i in foot), True)
+  shoulders = {mj.body(int(mj.body_parentid[mj.body(f"{s}_shoulder_pitch_link").id])).name
+               for s in ("left", "right")}
+  check("shoulder parent (torso)", shoulders, {ROBOT.TORSO_BODY})
   names = ROBOT.ACTION_JOINT_NAMES
-  Kinematics(mj, names, tuple(mj.body(i).name for i in range(1, mj.nbody)))  # every body
+  every = tuple(mj.body(i).name for i in range(1, mj.nbody))
+  Kinematics(mj, names, every)  # every body
   kin = Kinematics(mj, names, ROBOT.TRACKED_BODIES)
   tracked = [mj.body(kin.order[k]).name for k in kin.out_slots]
   check("tracked kinematics bodies", tuple(tracked), ROBOT.TRACKED_BODIES)
-  check("R.ANCHOR body", tracked[R.ANCHOR], "torso_link")
+  check("R.ANCHOR body", tracked[R.ANCHOR], ROBOT.ANCHOR_BODY)
   check("R.FEET bodies", tuple(tracked[i] for i in R.FEET), ROBOT.FOOT_BODIES)
+
+  # Torch FK against MuJoCo at random joint angles (exercises every hinge axis sign).
+  rng = np.random.default_rng(0)
+  data = mujoco.MjData(mj)
+  lo, hi = mj.jnt_range[1:, 0], mj.jnt_range[1:, 1]
+  worst = 0.0
+  kin_all = Kinematics(mj, names, every)
+  for _ in range(4):
+    qpos = np.zeros(mj.nq)
+    qpos[:3] = rng.normal(size=3) * [0.5, 0.5, 0.1] + [0.0, 0.0, 0.8]
+    quat = rng.normal(size=4)
+    qpos[3:7] = quat / np.linalg.norm(quat)
+    qpos[7:] = rng.uniform(lo, hi)
+    data.qpos[:] = qpos
+    mujoco.mj_kinematics(mj, data)
+    s = torch.zeros(1, ROBOT.STATE_DIM, dtype=torch.float64)
+    s[0, :7] = torch.from_numpy(qpos[:7])
+    s[0, ROBOT.Q] = torch.from_numpy(qpos[7:])  # MJCF hinge order = action order
+    got = kin_all.double()(s, velocities=False).pos[0].numpy()
+    ref = np.stack([data.xpos[mj.body(n).id] for n in every])
+    worst = max(worst, float(np.abs(got - ref).max()))
+  print(f"  torch FK vs MuJoCo, all {len(every)} bodies, 4 random poses: max |dpos| {worst:.2e} m")
+  check("torch FK matches MuJoCo (< 1e-6 m)", worst < 1e-6, True)
+
   s = torch.zeros(2, ROBOT.STATE_DIM)
   s[:, 2], s[:, 3] = ROBOT.INIT_POS[2], 1.0
   s[:, ROBOT.Q] = torch.tensor([ROBOT.DEFAULT_JOINT_POS[n] for n in names])
   body = kin(s)
   check("tracked FK shape", tuple(body.pos.shape), (2, 14, 3))
+  print("  default pose at INIT_POS, tracked body heights: " + ", ".join(
+    f"{n} {float(z):.3f}" for n, z in zip(ROBOT.TRACKED_BODIES, body.pos[0, :, 2])))
   feet = [float(body.pos[0, i, 2]) for i in R.FEET]
   print(f"  default pose at INIT_POS: foot-body origin heights {feet[0]:.4f} / {feet[1]:.4f} m "
         f"(FOOT_CONTACT_Z {ROBOT.FOOT_CONTACT_Z})")
   check("default-pose feet below 0.15 m", max(feet) < 0.15, True)
+  data = mujoco.MjData(mj)
+  data.qpos[:3] = ROBOT.INIT_POS
+  data.qpos[3] = 1.0
+  data.qpos[7:] = [ROBOT.DEFAULT_JOINT_POS[n] for n in names]
+  mujoco.mj_kinematics(mj, data)
+  sole = min(data.geom_xpos[i, 2] - mj.geom_size[i, 0] for i in foot)  # capsules, axis horizontal
+  print(f"  default pose: lowest sole {sole:.4f} m at INIT_POS z {ROBOT.INIT_POS[2]} -> "
+        f"standing base height {ROBOT.INIT_POS[2] - sole:.4f} m "
+        f"(STANDING_PELVIS_HEIGHT {ROBOT.STANDING_PELVIS_HEIGHT})")
   for label, group in (("get_down BODIES", GM.BODIES), ("AMP_BODIES", GM.AMP_BODIES),
                        ("GAZE_BODIES", GAZE_BODIES)):
     k = Kinematics(mj, names, group)
@@ -447,7 +563,7 @@ def check_mjcf_g1_29() -> None:
   cfg = dollhouse_g1_tracking_env_cfg(num_envs=1)
   scale = cfg.actions["joint_pos"].scale
   check("tracking action scale keys", list(scale), [f"^{n}$" for n in names])
-  check("init pos", tuple(cfg.scene.entities["robot"].init_state.pos), (0.0, 0.0, 0.76))
+  check("init pos", tuple(cfg.scene.entities["robot"].init_state.pos), exp["init_pos"])
   dollhouse_g1_steering_env_cfg(1, 20.0, 0.02)
   dollhouse_g1_get_down_env_cfg(1, 8.0)
   print("  tracking / steering / get-down env configs build")
@@ -488,8 +604,8 @@ def main() -> None:
   parser = argparse.ArgumentParser(
     description=__doc__, formatter_class=argparse.RawTextHelpFormatter
   )
-  parser.add_argument("--robot", default="dollhouse_g1", choices=("dollhouse_g1", "unitree_g1_29"),
-                      help="robot to check (sets SGPC_ROBOT)")
+  parser.add_argument("--robot", default="dollhouse_g1",
+                      choices=("dollhouse_g1", *HEADLESS), help="robot to check (sets SGPC_ROBOT)")
   parser.add_argument("--mjcf", action="store_true", help="also check MJCF name lookups")
   parser.add_argument("--motions", type=Path, help="prepared motion directory to check")
   args = parser.parse_args()
@@ -501,9 +617,9 @@ def main() -> None:
     if args.mjcf:
       check_mjcf()
   else:
-    check_constants_g1_29()
+    check_constants_headless(args.robot)
     if args.mjcf:
-      check_mjcf_g1_29()
+      check_mjcf_headless(args.robot)
   if args.motions is not None:
     check_motions(args.motions)
   print("OK")
