@@ -84,6 +84,9 @@ class ColaCfg(RlftCfg):
   contact_weight: float = -0.1
   contact_threshold_n: float = 1.0
   # --- Decision: idle gaze ----------------------------------------------------
+  # The gaze_* and neck_* settings are unused on headless robots (no gaze
+  # command, neck or gaze reward); idle_*, still_*, foot_slip_*, settle_* and
+  # arm_pose_* apply to every robot.
   idle_min_steps: int = 150  # zero-speed commands last 3-10 s
   idle_max_steps: int = 500
   gaze_min_steps: int = 75  # a look target is held 1.5-4 s
@@ -112,7 +115,7 @@ class ColaCfg(RlftCfg):
 
   @property
   def command_dim(self) -> int:
-    """Local command width: velocity and facing, plus the gaze direction and pitch."""
-    if not ROBOT.HAS_HEAD:
-      raise NotImplementedError(f"{ROBOT.ROBOT_ID} has no head: the gaze command needs one")
-    return 7
+    """Local command width: velocity (2) and facing (2), plus the gaze direction
+    (2) and pitch (1) on robots with a head (7); headless robots have no gaze
+    command (4). Same value as ``steering.mdp.COMMAND_DIM``."""
+    return 7 if ROBOT.HAS_HEAD else 4

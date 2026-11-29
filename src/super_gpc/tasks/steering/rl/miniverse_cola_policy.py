@@ -20,6 +20,9 @@
 # distribution (GAZE), so a standing robot looks around by itself. The gaze
 # command slews toward the chosen look target at GAZE["rate"] rad/s, as in
 # training; the exported model points the neck along it.
+#
+# Headless robots (HEAD_PAN_JOINT None, GAZE None, COMMAND_DIM 4): the
+# command is velocity and facing only; there is no gaze, look stick or auto look.
 
 
 def _command(commands, key, default):
@@ -28,7 +31,8 @@ def _command(commands, key, default):
 
 
 WAIST_YAW = JOINT_NAMES.index(WAIST_YAW_JOINT)
-HEAD_PAN = JOINT_NAMES.index(HEAD_PAN_JOINT)
+HEAD_PAN = None if HEAD_PAN_JOINT is None else JOINT_NAMES.index(HEAD_PAN_JOINT)
+GAZED = COMMAND_DIM > 4  # gaze direction and pitch follow velocity and facing
 
 
 class Policy:
@@ -51,7 +55,7 @@ class Policy:
     self.gaze_rng = np.random.default_rng(1)
     self.gaze = (0.0, 0.0)  # look target: yaw offset from facing, pitch (up)
     self.slewed = (0.0, 0.0)  # gaze command moving toward the look target
-    self.gaze_left = GAZE["min_steps"]
+    self.gaze_left = GAZE["min_steps"] if GAZED else 0
     self.last_gaze_world = (0.0, 0.0)
 
   def initial_state(self):
@@ -89,7 +93,13 @@ class Policy:
     delta = float(np.arctan2(np.sin(facing - self.facing), np.cos(facing - self.facing)))
     if reset or abs(delta) > 1e-6:
       self.anchor, self.facing = yaw, facing
-      self.gaze, self.gaze_left = (0.0, 0.0), GAZE["min_steps"]  # a new command looks ahead
+      if GAZED:
+        self.gaze, self.gaze_left = (0.0, 0.0), GAZE["min_steps"]  # a new command looks ahead
+    if not GAZED:  # headless: velocity and facing only
+      angle = self.anchor + self.facing - yaw
+      c, s = np.cos(angle), np.sin(angle)
+      local = [c * velocity[0] - s * velocity[1], s * velocity[0] + c * velocity[1], c, s]
+      return np.asarray([local], dtype=np.float32), yaw
     goal = self.look(commands, speed * min(1.0, SPEED_MAX / max(speed, 1e-12)))
     if reset:
       self.slewed = (0.0, 0.0)
@@ -174,18 +184,20 @@ class Policy:
     self.last_time = time
     vx, vy = float(state[0, 7]), float(state[0, 8])
     c, s = np.cos(yaw), np.sin(yaw)
-    return StepResult(
-      actuation=target,
-      metrics={
-        "command_forward_mps": float(command[0, 0]),
-        "command_left_mps": float(command[0, 1]),
-        "facing_error_rad": float(np.arctan2(command[0, 3], command[0, 2])),
-        "gaze_target_yaw_rad": float(np.arctan2(command[0, 5], command[0, 4])),
-        "gaze_target_pitch_rad": float(command[0, 6]),
-        "look_yaw_rad": float(state[0, 13 + WAIST_YAW] + state[0, 13 + HEAD_PAN]),
-        "velocity_forward_mps": c * vx + s * vy,
-        "velocity_left_mps": -s * vx + c * vy,
-        "pelvis_height_m": float(state[0, 2]),
-        "action_rms": float(np.sqrt(np.mean(action * action))),
-      },
-    )
+    metrics = {
+      "command_forward_mps": float(command[0, 0]),
+      "command_left_mps": float(command[0, 1]),
+      "facing_error_rad": float(np.arctan2(command[0, 3], command[0, 2])),
+    }
+    if GAZED:
+      metrics["gaze_target_yaw_rad"] = float(np.arctan2(command[0, 5], command[0, 4]))
+      metrics["gaze_target_pitch_rad"] = float(command[0, 6])
+    if HEAD_PAN is None:
+      metrics["look_yaw_rad"] = float(state[0, 13 + WAIST_YAW])
+    else:
+      metrics["look_yaw_rad"] = float(state[0, 13 + WAIST_YAW] + state[0, 13 + HEAD_PAN])
+    metrics["velocity_forward_mps"] = c * vx + s * vy
+    metrics["velocity_left_mps"] = -s * vx + c * vy
+    metrics["pelvis_height_m"] = float(state[0, 2])
+    metrics["action_rms"] = float(np.sqrt(np.mean(action * action)))
+    return StepResult(actuation=target, metrics=metrics)

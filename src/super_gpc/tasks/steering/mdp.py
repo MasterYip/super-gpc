@@ -16,6 +16,11 @@ the two neck joints follow the gaze command analytically (``neck_targets``)
 and the CoLA observes them at the pose its own neck actions command
 (``mask_neck``); the gaze command slews toward each new look target at
 ``gaze_rate``.
+
+Headless robots (``ROBOT.HAS_HEAD`` False) have no gaze: the local command is
+velocity and facing only (4), no look targets are drawn, there are no neck
+targets or neck mask, and the gaze reward term is dropped; the stillness,
+planted-feet and arm-posture terms stay.
 """
 
 from __future__ import annotations
@@ -27,18 +32,20 @@ import torch
 from super_gpc.asset_zoo.robots import ROBOT
 from super_gpc.tasks.tracking.mdp import kinematics as K
 
+# Idle gaze (gaze command, look targets, neck override, gaze reward) needs a head.
+HAS_GAZE = ROBOT.HAS_HEAD
 # Head pan, head tilt in canonical action order (25:27 for the Dollhouse G1);
 # None without a head.
-NECK = ROBOT.NECK if ROBOT.HAS_HEAD else None
+NECK = ROBOT.NECK if HAS_GAZE else None
 WAIST_YAW = ROBOT.WAIST_YAW  # waist yaw, roll, pitch follow in action order (12)
+MOTION_COMMAND_DIM = 4  # velocity (2), facing (cos, sin)
+GAZE_COMMAND_DIM = 3  # gaze direction (cos, sin), pitch
+COMMAND_DIM = MOTION_COMMAND_DIM + (GAZE_COMMAND_DIM if HAS_GAZE else 0)  # 7 with a head
 
 
 def _require_head() -> None:
-  if not ROBOT.HAS_HEAD:
-    raise NotImplementedError(
-      f"{ROBOT.ROBOT_ID} has no head: steering gaze (neck targets, neck mask) needs a "
-      "headless implementation"
-    )
+  if not HAS_GAZE:
+    raise RuntimeError(f"{ROBOT.ROBOT_ID} has no head: callers skip the neck on headless robots")
 
 
 def rotate_xy(v: torch.Tensor, angle: torch.Tensor) -> torch.Tensor:
@@ -135,8 +142,10 @@ class SteeringCommands:
   def local(self, yaw: torch.Tensor) -> torch.Tensor:
     """(N, 7) policy command in robot-yaw axes: velocity, facing direction and
     the gaze direction's horizontal (cos, sin) and pitch; (N, 4) without idle
-    gaze."""
+    gaze (headless robots)."""
     velocity, facing, _ = self.world()
+    if not HAS_GAZE:
+      return torch.cat((rotate_xy(velocity, -yaw), rotate_xy(facing, -yaw)), -1)
     rel = self.anchor + self.facing + self.gaze[:, 0] - yaw
     return torch.cat(
       (
@@ -152,7 +161,7 @@ class SteeringCommands:
     """New idle look target: centered with ``gaze_center_probability``, else
     uniform in yaw and pitch; held for ``gaze_min_steps``..``gaze_max_steps``."""
     cfg, n = self.cfg, len(ids)
-    if n == 0:
+    if n == 0 or not HAS_GAZE:
       return
     dev = self.gaze.device
     r = torch.rand(n, 3, device=dev, generator=self.gen)
@@ -186,6 +195,8 @@ class SteeringCommands:
       cfg.idle_min_steps, cfg.idle_max_steps + 1, (n,), device=yaw.device, generator=self.gen
     )
     self.remaining[ids] = torch.where(speed == 0, idle, walk)
+    if not HAS_GAZE:  # headless: the gaze stays straight ahead, no gaze clock draws
+      return
     # Every new command turns back to look straight ahead along the facing.
     self.gaze_goal[ids] = 0.0
     if reset:
@@ -198,10 +209,12 @@ class SteeringCommands:
     step = self.cfg.gaze_rate / 50.0
     self.gaze += (self.gaze_goal - self.gaze).clamp(-step, step)
     self.remaining -= 1
-    self.gaze_remaining -= 1
+    if HAS_GAZE:
+      self.gaze_remaining -= 1
     ids = torch.where(self.remaining <= 0)[0]
     self.sample(ids, yaw[ids])
-    self.sample_gaze(torch.where((self.gaze_remaining <= 0) & self.idle())[0])
+    if HAS_GAZE:
+      self.sample_gaze(torch.where((self.gaze_remaining <= 0) & self.idle())[0])
 
   KEYS = ("anchor", "facing", "velocity", "remaining", "gaze", "gaze_goal", "gaze_remaining")
 
@@ -244,6 +257,8 @@ def steering_reward(
   Gaze is scored at every step (straight ahead while moving); stillness and
   planted feet only once a stopped robot faces its command within
   ``settle_facing_rad``, so turning in place may still step.
+  Headless robots (no gaze) have no ``gaze`` term; ``head_forward`` is then
+  the torso's x axis and only feeds diagnostics.
   """
   face = torch.stack((yaw.cos(), yaw.sin()), -1)
   facing_cos = (face * target_facing).sum(-1).clamp(-1, 1)
@@ -270,4 +285,6 @@ def steering_reward(
     "foot_slip": cfg.foot_slip_weight * settled * foot_speed,
     "arm_pose": cfg.arm_pose_weight * arm_offset.square().sum(-1),
   }
+  if not HAS_GAZE:
+    del terms["gaze"]
   return sum(terms.values()), terms

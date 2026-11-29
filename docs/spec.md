@@ -626,6 +626,14 @@ Idle gaze is always on.
 
 Turning in place toward a new facing is not penalized for stepping.
 
+**Headless robots** (Decision, `RobotSpec.HAS_HEAD` false, e.g. the Unitree
+G1 29-DoF): no idle gaze. The local command is 4-D (velocity and facing), no
+look targets are drawn, there is no neck override or neck mask in training or
+in the exported model, and the gaze term and gaze metrics are dropped; still,
+foot slip and arm pose stay. The critic has 6 privileged features (no gaze
+clock). Diagnostics that used the head's forward axis use the torso's. The
+Miniverse bundle has no look or auto-look controls.
+
 ### PPO and the fast recipe
 
 | Setting | Value | Source |
@@ -705,6 +713,8 @@ uses base position, height or linear velocity, so none needs state
 estimation. The critic additionally gets the episode clock, torso forward-z
 and up-z, torso, pelvis and head heights and the pelvis linear velocity in the
 heading frame (9 privileged features).
+Headless robots put the torso height in the head-height slot, so the width
+stays 9 (Decision).
 
 ### Reward
 

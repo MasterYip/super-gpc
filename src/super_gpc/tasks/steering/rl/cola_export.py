@@ -11,6 +11,10 @@ commanded; the executed neck targets point the head along the commanded gaze
 with the ``command`` input. Bundles are built for idle-gaze policies; without a
 gaze config (``cfg`` None) the graph leaves the neck to
 the decoder.
+
+Headless robots (``ROBOT.HAS_HEAD`` False): the command is 4-D (velocity and
+facing), the CoLA sees the robot state unmasked and every target channel is
+the decoder's; the bundle has no look / auto-look controls.
 """
 
 from __future__ import annotations
@@ -49,10 +53,10 @@ INPUTS, OUTPUTS = interface()
 class ColaPolicyGraph(nn.Module):
   def __init__(self, policy: ColaPolicy, cfg: ColaCfg):
     super().__init__()
-    if not ROBOT.HAS_HEAD:
-      raise NotImplementedError(f"{ROBOT.ROBOT_ID} has no head: the graph replaces the neck")
-    # The analytic neck replaces the trailing target channels.
-    assert M.NECK.stop == K.NJ, "neck joints must be last in action order"
+    self.has_gaze = M.HAS_GAZE
+    if self.has_gaze:
+      # The analytic neck replaces the trailing target channels.
+      assert M.NECK.stop == K.NJ, "neck joints must be last in action order"
     self.policy = copy.deepcopy(policy).cpu().eval()
     self.neck_max = (cfg.neck_pan_max, cfg.neck_tilt_max)
     names = ROBOT.ACTION_JOINT_NAMES
@@ -62,7 +66,9 @@ class ColaPolicyGraph(nn.Module):
   def forward(self, robot_state, past_obs, prev_action, reset, uniform, command):
     keep = 1.0 - reset
     prev = prev_action * keep
-    seen = M.mask_neck(robot_state, prev, self.default_q, self.scale)
+    seen = robot_state
+    if self.has_gaze:
+      seen = M.mask_neck(robot_state, prev, self.default_q, self.scale)
     bias = torch.zeros_like(prev_action)
     obs = O.actor_observation(seen, prev, bias, self.default_q)
     tokens, _ = self.policy.sample(obs, command, uniform)
@@ -71,8 +77,9 @@ class ColaPolicyGraph(nn.Module):
     history = torch.cat((past, obs), -1)
     action = self.policy.decode(tokens, history)
     target = self.default_q + self.scale * action
-    neck = M.neck_targets(robot_state, command, *self.neck_max)  # analytic neck
-    target = torch.cat((target[:, : M.NECK.start], neck), -1)
+    if self.has_gaze:
+      neck = M.neck_targets(robot_state, command, *self.neck_max)  # analytic neck
+      target = torch.cat((target[:, : M.NECK.start], neck), -1)
     return target, action, history, codes, tokens.float()
 
 
@@ -116,27 +123,62 @@ def build_bundle(
     STATE_DIM=K.STATE_DIM,
     ROOT_BODY=ROBOT.PELVIS_BODY,
     WAIST_YAW_JOINT=ROBOT.WAIST_JOINTS[0],
-    HEAD_PAN_JOINT=ROBOT.HEAD_JOINTS[0],
+    HEAD_PAN_JOINT=ROBOT.HEAD_JOINTS[0] if M.HAS_GAZE else None,
     COMMAND_DIM=ColaCfg().command_dim,
     OBS_DIM=O.OBS_DIM,
     ACTION_DIM=O.ACTION_DIM,
     HISTORY=O.HISTORY,
     NUM_TOKENS=P.NUM_TOKENS,
     SPEED_MAX=speed_max,
-    GAZE=gaze or gaze_constants(ColaCfg()),
+    GAZE=(gaze or gaze_constants(ColaCfg())) if M.HAS_GAZE else None,
   )
   template = (Path(__file__).parent / "miniverse_cola_policy.py").read_text()
   source = "\n".join(f"{k} = {v!r}" for k, v in constants.items()) + "\n\n" + template
   (out / "policy.py").write_text(source)
+  look_commands = (
+    dict(
+      id="look",
+      kind="joystick2d",
+      label="Look (standing)",
+      default=[0, 0],
+      range=[-1, 1],
+      step=0.05,
+      frame="base",
+      sliceLength=2,
+      update="continuous",
+    ),
+    dict(
+      id="auto_look",
+      kind="scalar",
+      label="Auto look",
+      default=[1],
+      range=[0, 1],
+      step=1,
+      frame="base",
+      sliceLength=1,
+      update="continuous",
+    ),
+  )
+  look_ui = (
+    dict(id="look-control", renderer="builtin/joystick2d", commandId="look"),
+    dict(id="auto-look-control", renderer="builtin/scalar", commandId="auto_look"),
+  )
+  description = (
+    "Command-adapted generative prior: the left stick sets walking velocity in the "
+    "commanded facing frame, the right stick or slider sets facing."
+  )
+  if M.HAS_GAZE:
+    description += (
+      " Standing still, the robot looks around by itself (auto look) or where the look stick"
+      " points."
+    )
+  else:  # headless: no gaze command, so no look controls
+    look_commands, look_ui = (), ()
   bundle = dict(
     version="v1",
     id=bundle_id,
     name="GPC joystick steering (CoLA)",
-    description=(
-      "Command-adapted generative prior: the left stick sets walking velocity in the "
-      "commanded facing frame, the right stick or slider sets facing. Standing still, "
-      "the robot looks around by itself (auto look) or where the look stick points."
-    ),
+    description=description,
     primarySimulator="mujoco",
     embodiment=dict(kind="mjcf", path="embodiment/robot.xml"),
     models=[dict(id="policy")],
@@ -164,35 +206,13 @@ def build_bundle(
         sliceLength=1,
         update="continuous",
       ),
-      dict(
-        id="look",
-        kind="joystick2d",
-        label="Look (standing)",
-        default=[0, 0],
-        range=[-1, 1],
-        step=0.05,
-        frame="base",
-        sliceLength=2,
-        update="continuous",
-      ),
-      dict(
-        id="auto_look",
-        kind="scalar",
-        label="Auto look",
-        default=[1],
-        range=[0, 1],
-        step=1,
-        frame="base",
-        sliceLength=1,
-        update="continuous",
-      ),
+      *look_commands,
     ],
     ui=dict(
       components=[
         dict(id="movement-control", renderer="builtin/joystick2d", commandId="movement"),
         dict(id="facing-control", renderer="builtin/scalar", commandId="facing"),
-        dict(id="look-control", renderer="builtin/joystick2d", commandId="look"),
-        dict(id="auto-look-control", renderer="builtin/scalar", commandId="auto_look"),
+        *look_ui,
         dict(
           id="movement-gamepad",
           renderer="builtin/gamepad",
@@ -251,7 +271,7 @@ def parity_samples(seed: int, count: int = 32) -> list[tuple]:
         0.5 * torch.rand(1, 1, generator=gen) - 0.3,
       ),
       -1,
-    )
+    )[:, : ColaCfg().command_dim]  # same draws; headless robots keep velocity and facing
     out.append(
       (
         s,
@@ -378,7 +398,8 @@ def closed_loop_check(
     for _ in range(round(seconds * 50)):
       result = ctrl.step(E._Step(data, view, commands, i))
       s = torch.from_numpy(ctrl.robot_state(E._Step(data, view, {}, i).sim_data))
-      s = M.mask_neck(s, prev, default_q, scale)
+      if M.HAS_GAZE:
+        s = M.mask_neck(s, prev, default_q, scale)
       obs = O.actor_observation(s, prev, torch.zeros(1, K.NJ), default_q)
       hist = (
         obs.repeat(1, O.HISTORY) if hist is None else torch.cat((hist[:, O.OBS_DIM :], obs), -1)

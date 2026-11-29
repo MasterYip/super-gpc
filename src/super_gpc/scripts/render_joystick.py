@@ -4,7 +4,9 @@ Drives the export's own ``policy.py`` controller and ONNX model (the files
 published to Miniverse) through a scripted joystick sequence with auto look
 on, via the same closed loop as the export check, so every step also
 recomputes tokens with the training-code path. A yellow ray from the head
-marks the controller's gaze target. Prints the closed-loop report as JSON.
+marks the controller's gaze target. Headless robots (``ROBOT.HAS_HEAD``
+False) have no gaze: no ray and no auto-look caption. Prints the closed-loop
+report as JSON.
 
 Example:
   MUJOCO_GL=egl gpc-render-joystick --export runs/joystick/exports/iter_0002500 \\
@@ -38,6 +40,8 @@ SCRIPT = (
 
 
 def caption(stick, facing, metrics) -> str:
+  if stick == (0.0, 0.0) and not ROBOT.HAS_HEAD:
+    return f"stick idle, facing {facing:+.1f} rad"
   if stick == (0.0, 0.0):
     yaw, pitch = (
       np.degrees(metrics["gaze_target_yaw_rad"]),
@@ -79,7 +83,7 @@ def main() -> None:
       plane = model.geom_type == mujoco.mjtGeom.mjGEOM_PLANE
       model.geom_rgba[plane] = (0.62, 0.64, 0.68, 1.0)
       renderer = mujoco.Renderer(model, args.height, args.width)
-      head = model.body(ROBOT.HEAD_BODY).id
+      head = model.body(ROBOT.HEAD_BODY).id if ROBOT.HAS_HEAD else None
     pelvis = data.qpos[:3].copy()
     look = pelvis if state["lookat"] is None else 0.9 * state["lookat"] + 0.1 * pelvis
     state["lookat"] = look
@@ -87,24 +91,25 @@ def main() -> None:
     cam.distance, cam.elevation, cam.azimuth = 2.6, -10.0, 150.0
     renderer.update_scene(data, cam)
     scene = renderer.scene
-    yaw, pitch = ctrl.last_gaze_world
-    origin = data.xpos[head]
-    tip = origin + 1.2 * np.array(
-      [np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), np.sin(pitch)]
-    )
-    if scene.ngeom + 2 <= scene.maxgeom:
-      rgba = np.array([1.0, 0.85, 0.1, 0.9], dtype=np.float32)
-      g = scene.geoms[scene.ngeom]
-      mujoco.mjv_initGeom(
-        g, mujoco.mjtGeom.mjGEOM_SPHERE, [0.04, 0, 0], tip, np.eye(3).ravel(), rgba
+    if head is not None:  # gaze ray from the head to the controller's gaze target
+      yaw, pitch = ctrl.last_gaze_world
+      origin = data.xpos[head]
+      tip = origin + 1.2 * np.array(
+        [np.cos(pitch) * np.cos(yaw), np.cos(pitch) * np.sin(yaw), np.sin(pitch)]
       )
-      scene.ngeom += 1
-      g = scene.geoms[scene.ngeom]
-      mujoco.mjv_initGeom(
-        g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).ravel(), rgba
-      )
-      mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.008, origin, tip)
-      scene.ngeom += 1
+      if scene.ngeom + 2 <= scene.maxgeom:
+        rgba = np.array([1.0, 0.85, 0.1, 0.9], dtype=np.float32)
+        g = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(
+          g, mujoco.mjtGeom.mjGEOM_SPHERE, [0.04, 0, 0], tip, np.eye(3).ravel(), rgba
+        )
+        scene.ngeom += 1
+        g = scene.geoms[scene.ngeom]
+        mujoco.mjv_initGeom(
+          g, mujoco.mjtGeom.mjGEOM_CAPSULE, np.zeros(3), np.zeros(3), np.eye(3).ravel(), rgba
+        )
+        mujoco.mjv_connector(g, mujoco.mjtGeom.mjGEOM_CAPSULE, 0.008, origin, tip)
+        scene.ngeom += 1
     seg = int(np.searchsorted(bounds, i, side="right"))
     _, stick, facing = SCRIPT[min(seg, len(SCRIPT) - 1)]
     image = Image.fromarray(renderer.render())

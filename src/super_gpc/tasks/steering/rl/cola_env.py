@@ -7,6 +7,10 @@ reset, and the Stage 1 physical randomization. Commands, the G1 gpc steering
 reward, the fallen-grace termination and the 20 s timeout are evaluated here
 from the clean simulator state. Training and evaluation use separate
 instances, so side rollouts never touch training episodes.
+
+Headless robots (``ROBOT.HAS_HEAD`` False): no neck override or neck mask, a
+4-D command, no gaze reward, gaze metrics or gaze clock, and the torso
+(anchor) body takes the head's place for the forward-axis diagnostics.
 """
 
 from __future__ import annotations
@@ -35,8 +39,20 @@ from super_gpc.tasks.tracking.mdp.kinematics import Kinematics  # noqa: E402
 from super_gpc.tasks.tracking.mdp.motion_library import POLICY_HZ  # noqa: E402
 from super_gpc.tasks.tracking.rl.real_env import capture_set_const  # noqa: E402
 
-PRIVILEGED_DIM = 7
-GAZE_BODIES = (ROBOT.HEAD_BODY, *ROBOT.FOOT_BODIES)
+# Local planar and vertical base velocity, pelvis height, fallen-step fraction,
+# command clock, and the gaze clock with a head (7); headless robots have no
+# gaze clock (6).
+PRIVILEGED_DIM = 7 if M.HAS_GAZE else 6
+# Forward-axis body (the head, or the torso anchor without one), then the feet.
+GAZE_BODIES = (ROBOT.HEAD_BODY if M.HAS_GAZE else ROBOT.ANCHOR_BODY, *ROBOT.FOOT_BODIES)
+# Gaze diagnostics, dropped on headless robots.
+GAZE_METRICS = (
+  "idle/gaze_error_rad",
+  "idle/gaze_target_yaw_rad",
+  "idle/offcenter_look_error_rad",
+  "idle/head_pitch_rad",
+  "task/gaze_error_rad",
+)
 ARM_JOINTS = tuple(
   n for n in ROBOT.ACTION_JOINT_NAMES if "shoulder" in n or "elbow" in n or "wrist" in n
 )
@@ -57,10 +73,6 @@ class SteeringEnv:
     device: str,
     seed: int,
   ):
-    if not ROBOT.HAS_HEAD:
-      raise NotImplementedError(
-        f"{ROBOT.ROBOT_ID} has no head: steering overrides the neck and scores the head link"
-      )
     self.cfg, self.device, self.num_envs = cfg, device, num_envs
     env_cfg = dollhouse_g1_steering_env_cfg(
       num_envs, cfg.episode_steps / POLICY_HZ, cfg.reset_joint_noise
@@ -86,7 +98,7 @@ class SteeringEnv:
     self.noise = O.noise_scale(device)
     self.ctrl = self.robot.indexing.ctrl_ids
     self.commands = M.SteeringCommands(num_envs, device, cfg, seed)
-    # Head and ankle poses from the clean generalized state (MJLab body
+    # Head (torso when headless) and ankle poses from the clean generalized state (MJLab body
     # quantities lag one substep behind qpos/qvel).
     mj = mujoco.MjModel.from_xml_path(str(ROBOT.mjcf_path()))
     self.kin = Kinematics(mj, ROBOT.ACTION_JOINT_NAMES, GAZE_BODIES).to(device)
@@ -118,7 +130,8 @@ class SteeringEnv:
       bias = torch.zeros_like(bias)
     # The neck follows the gaze analytically; the CoLA sees it at rest at the
     # pose its previous neck action commanded.
-    s = M.mask_neck(s, prev_action, self.default_q, self.scale)
+    if M.HAS_GAZE:
+      s = M.mask_neck(s, prev_action, self.default_q, self.scale)
     clean = O.actor_observation(s, prev_action, bias, self.default_q)
     return O.add_sensor_noise(clean, self.noise) if noisy else clean
 
@@ -144,17 +157,16 @@ class SteeringEnv:
     clean frame and privileged features, all at the current state."""
     s = self.state()
     yaw = M.yaw_wxyz(s[:, 3:7])
-    privileged = torch.cat(
-      (
-        M.rotate_xy(s[:, 7:9], -yaw),
-        s[:, 9:10],
-        s[:, 2:3],
-        self.fallen_steps[:, None] / self.cfg.fallen_grace_steps,
-        self.commands.remaining[:, None] / self.cfg.idle_max_steps,
-        self.commands.gaze_remaining[:, None] / self.cfg.gaze_max_steps,
-      ),
-      -1,
-    )
+    features = [
+      M.rotate_xy(s[:, 7:9], -yaw),
+      s[:, 9:10],
+      s[:, 2:3],
+      self.fallen_steps[:, None] / self.cfg.fallen_grace_steps,
+      self.commands.remaining[:, None] / self.cfg.idle_max_steps,
+    ]
+    if M.HAS_GAZE:
+      features.append(self.commands.gaze_remaining[:, None] / self.cfg.gaze_max_steps)
+    privileged = torch.cat(features, -1)
     return dict(
       obs=self.history[:, -1],
       history=self.history.reshape(self.num_envs, -1),
@@ -178,10 +190,11 @@ class SteeringEnv:
     # The executed neck follows the gaze command; ``action`` (the decoder's,
     # including its neck) stays the CoLA's previous action.
     executed = action.clone()
-    neck = M.neck_targets(
-      s, self.commands.local(M.yaw_wxyz(s[:, 3:7])), cfg.neck_pan_max, cfg.neck_tilt_max
-    )
-    executed[:, M.NECK] = (neck - self.default_q[M.NECK]) / self.scale[M.NECK]
+    if M.HAS_GAZE:
+      neck = M.neck_targets(
+        s, self.commands.local(M.yaw_wxyz(s[:, 3:7])), cfg.neck_pan_max, cfg.neck_tilt_max
+      )
+      executed[:, M.NECK] = (neck - self.default_q[M.NECK]) / self.scale[M.NECK]
     tree_action = torch.empty_like(executed)
     tree_action[:, self.a2t] = executed
     self.env.step(tree_action)
@@ -196,7 +209,7 @@ class SteeringEnv:
     contacts = (force > cfg.contact_threshold_n).float().sum(-1)
     rate = (action - self.prev_action) * self.scale  # target change (rad)
     bodies = self.bodies(s_next)
-    head = forward_axis(bodies.quat[:, 0])
+    head = forward_axis(bodies.quat[:, 0])  # torso x axis when headless
     gaze = self.commands.gaze.clone()
     arm_offset = (q - self.default_q)[:, self.arm]
     reward, terms = M.steering_reward(
@@ -249,6 +262,8 @@ class SteeringEnv:
       "idle/pelvis_yaw_rate_rad_per_s": s_next[:, 12].abs(),
       "idle/pelvis_height_m": s_next[:, 2],
     }
+    if not M.HAS_GAZE:  # GAZE_BODIES[0] is the torso: its yaw, no gaze metrics
+      idle_info["idle/torso_yaw_from_pelvis_rad"] = idle_info.pop("idle/head_yaw_from_pelvis_rad")
     info = (
       {f"reward/{k}": v for k, v in terms.items()}
       | {k: torch.where(idle, v, nan) for k, v in idle_info.items()}
@@ -269,6 +284,9 @@ class SteeringEnv:
         "real/pelvis_height_m": s_next[:, 2],
       }
     )
+    if not M.HAS_GAZE:
+      for k in GAZE_METRICS:
+        info.pop(k)
     self.history = torch.cat((self.history[:, 1:], self._frame(s_next, action)[:, None]), 1)
     self.prev_action = action.clone()
     self.commands.advance(yaw)  # score the old command first, as the source does

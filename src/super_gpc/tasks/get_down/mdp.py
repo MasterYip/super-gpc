@@ -35,9 +35,15 @@ if TYPE_CHECKING:
   from mjlab.managers.event_manager import EventTermCfg
 
 # Bodies read by the task input, the critic and the lying gate, in this order.
-# The critic reads the head height (``estimated_features``).
-BODIES = (ROBOT.PELVIS_BODY, ROBOT.TORSO_BODY, ROBOT.HEAD_BODY)
-PELVIS, TORSO, HEAD = 0, 1, 2
+# The critic reads the head height (``estimated_features``). Headless robots
+# track only pelvis and torso and put the torso height in the head-height slot
+# (HEAD = TORSO), so the critic's privileged width stays 9 for every robot.
+if ROBOT.HAS_HEAD:
+  BODIES = (ROBOT.PELVIS_BODY, ROBOT.TORSO_BODY, ROBOT.HEAD_BODY)
+  PELVIS, TORSO, HEAD = 0, 1, 2
+else:
+  BODIES = (ROBOT.PELVIS_BODY, ROBOT.TORSO_BODY)
+  PELVIS, TORSO, HEAD = 0, 1, 1
 TORSO_CONTACT_BODIES = ROBOT.TORSO_CONTACT_BODIES
 WRIST_CONTACT_BODIES = ROBOT.WRIST_CONTACT_BODIES
 TASK_FRAME_DIM = 6
@@ -53,10 +59,6 @@ AMP_DIM = 2 * AMP_FRAME_DIM
 
 
 def build_kinematics(device: str, bodies: tuple[str, ...] = BODIES) -> K.Kinematics:
-  if not ROBOT.HAS_HEAD and None in bodies:
-    raise NotImplementedError(
-      f"{ROBOT.ROBOT_ID} has no head: the get-down critic reads the head height (HEAD)"
-    )
   mj = mujoco.MjModel.from_xml_path(str(ROBOT.mjcf_path()))
   return K.Kinematics(mj, ROBOT.ACTION_JOINT_NAMES, bodies).to(device)
 
@@ -78,7 +80,8 @@ def task_frame(body: K.BodyStates, state: torch.Tensor) -> torch.Tensor:
 
 def estimated_features(body: K.BodyStates, state: torch.Tensor) -> torch.Tensor:
   """Critic-only features a robot needs state estimation for (6): torso,
-  pelvis and head heights and pelvis linear velocity in the heading frame."""
+  pelvis and head heights and pelvis linear velocity in the heading frame.
+  Headless robots repeat the torso height in the head slot."""
   heading = K.yaw_matrix_from(K.quat_to_matrix(state[..., 3:7]))
   v = (heading.transpose(-1, -2) @ state[..., 7:10, None])[..., 0]
   heights = torch.stack([body.pos[..., k, 2] for k in (TORSO, PELVIS, HEAD)], -1)
