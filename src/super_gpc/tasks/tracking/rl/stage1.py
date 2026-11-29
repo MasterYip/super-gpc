@@ -214,6 +214,15 @@ class Stage1Trainer:
           for f in [torch.arange(0, length - 1, 300, device=device)]
         ]
       )
+      # PredActorV2 T-0117 deviation (opt-in): cap probe worlds with a fixed random subset of tiles.
+      # BONES-SEED 50 h has 24.7k short clips -> 41.5k tiles, which OOMs a 32 GB card at the first sweep.
+      import os as _os
+      _cap = int(_os.environ.get("SGPC_PROBE_MAX", "0") or 0)
+      if _cap and len(self.probe_tiles) > _cap:
+        _g = torch.Generator(device="cpu").manual_seed(cfg.seed + 20001)
+        _keep = torch.randperm(len(self.probe_tiles), generator=_g)[:_cap].sort().values.to(device)
+        print(f"[probe] capped tiles {len(self.probe_tiles)} -> {_cap}", flush=True)
+        self.probe_tiles = self.probe_tiles[_keep]
       self.probe_policy = copy.deepcopy(self.ema)
       with torch.random.fork_rng(devices=devices):
         self.probe_env = RealEnv(
